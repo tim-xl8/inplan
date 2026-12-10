@@ -119,7 +119,7 @@ describe("addComment", () => {
 
     it("treats an empty --span the same as not passing --span at all", () => {
       expect(() => addComment(plainText, { text: "x", author: "a", span: "", now: () => REAL_DATE })).toThrow(
-        /pass --parent-id .* --doc .* or --span/,
+        /pass --parent-id .* --doc .* --span .* --web-target/,
       );
     });
 

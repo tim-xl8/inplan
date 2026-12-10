@@ -43,3 +43,6 @@ export type {
   I18nState,
   I18nController,
 } from "./api";
+
+export { ReviewView } from "./review/ReviewView";
+export { createRadioWrightAdapter, type PageAdapter } from "./review/adapter";

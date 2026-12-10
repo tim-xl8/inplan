@@ -1,0 +1,13 @@
+{
+  "name": "@inplan/review-proxy",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Loopback proxy that lets inplan comment on a cross-origin page or a local file: injects a picker script that speaks the RadioWright comment protocol.",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}
