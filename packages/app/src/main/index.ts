@@ -17,6 +17,8 @@ import { track, type TelemetryProps } from "./telemetry";
 import { registerPluginScheme, handlePluginScheme, pluginInfo, startDesktopPlugin, stopDesktopPlugin } from "./desktopPlugin";
 import { startCloudSignIn, type CloudSignIn } from "./cloudAuth";
 import { aboutPanelOptions } from "./aboutPanel";
+import { createReviewHost } from "./reviewHost";
+import { startReviewSource } from "@inplan/review-proxy";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -75,6 +77,8 @@ const nav = createNavTracker();
 const pluginRefreshes = createSerialQueue((err) => console.error("[inplan] starting or refreshing the plugin failed", err));
 let session: Session | null = null;
 let win: BrowserWindow | null = null;
+/** Loopback proxies of the open review document (a page with comments, or a local file). */
+const reviewHost = createReviewHost(startReviewSource, (m) => process.stderr.write(`[inplan] ${m}\n`));
 let stopWatching: (() => void) | null = null;
 /** Set once the user (or an internal close path) has confirmed the quit, so the
  *  close-intercept lets the window go instead of re-prompting the quit dialog. */
@@ -382,6 +386,7 @@ function navigateTo(file: string): boolean {
     // "Don't Save" → proceed; the autosave backups remain as a safety net.
   }
   session.logNavigatedAway(file);
+  void reviewHost.closeAll();
   stopWatching?.();
   session = new Session(file);
   session.logEditorPid(process.pid);
@@ -554,6 +559,7 @@ function createWindow(): void {
   });
 
   win.on("closed", () => {
+    void reviewHost.closeAll();
     stopWatching?.();
     void stopDesktopPlugin();
     win = null;
@@ -565,6 +571,8 @@ function registerIpc(): void {
     if (!session) throw new Error("no document open");
     return session.load();
   });
+  // Review documents: where the editor frames the page its source names (a loopback proxy with the picker).
+  ipcMain.handle("review:page", (_e, src: unknown) => (session && win && typeof src === "string" ? reviewHost.page(src, session.paths.file, win.webContents.getURL()) : null));
   ipcMain.handle("doc:save", (_e, content: string, options: SaveOptions) => {
     session?.save(content, options);
   });

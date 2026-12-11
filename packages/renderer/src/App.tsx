@@ -2,6 +2,7 @@
 
 import { canonicalizeComment, isDocComment, isSpanComment, LogEventType, parse, serialize, type Comment, type ParsedDocument, type Question } from "@inplan/core";
 import { Fragment, type MouseEvent as ReactMouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ReviewGate } from "./review/ReviewGate";
 import { hostApi, realHostApi, setApiOverride, type Acceptance, type Api, type Cadence, type ProfileState, type SidePanelSpec } from "./api";
 import { TURN_MODE, resolveMode, type ModeDescriptor } from "./mode";
 import {
@@ -3032,7 +3033,13 @@ export function AppRoot(): JSX.Element {
 
   if (!apiReady) return <div className="ap-app" />; // one tick while the sample override is installed
 
-  return phase === "onboarding" ? <App key="onboarding" onboarding onFinishOnboarding={finish} /> : <App key="real" onReplayOnboarding={replay} />;
+  if (phase === "onboarding") return <App key="onboarding" onboarding onFinishOnboarding={finish} />;
+  // A review document (*.review.html) opens the page review view; every other document is the Markdown editor.
+  return (
+    <ReviewGate>
+      <App key="real" onReplayOnboarding={replay} />
+    </ReviewGate>
+  );
 }
 
 function PaneIcon({ n }: { n: 1 | 2 | 3 }): JSX.Element {

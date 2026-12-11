@@ -40,6 +40,7 @@ import { runningEditorPid } from "./editorProcess";
 import { applyGatedEdit, emptyBody, shouldQuarantine } from "./applyEdit";
 import { evaluateAgentEdit } from "./gate";
 import { addComment, AddCommentError } from "./commentAdd";
+import { buildReviewDoc, ReviewDocError } from "./reviewDoc";
 import { docPaths, sidecarRoot, type DocPaths } from "./paths";
 import { loadPluginGate, loadPluginGateOutcome, resolveHubUrl, type PluginAbsenceReason, type PluginGate } from "./pluginGate";
 import { demoteSource, recoverRefusedCopy, shouldHydrateWorkFile, pendingRequiresReplay, postTurnAction, trackGateDegradations, type WaitOutcome } from "./liveSync";
@@ -3306,13 +3307,14 @@ export async function main(): Promise<void> {
   // — for hosts that start the agent's next turn themselves (see waitCycle).
   const handoff = (cmd === "open" || cmd === "wait") && hasFlag(args, "handoff");
 
-  if (!cmd || !["open", "wait", "signal", "message", "comment", "relay", "status", "promote", "demote", "upload", "asset-upload"].includes(cmd)) {
+  if (!cmd || !["open", "wait", "signal", "message", "comment", "relay", "status", "promote", "demote", "upload", "asset-upload", "review"].includes(cmd)) {
     process.stderr.write(
       "usage: inplan open  <file> [--model NAME] [--handoff]   (create/open a local plan in the editor)\n" +
         "       inplan wait   <file|--remote DOC_ID> [--model NAME] [--cursor N] [--confirmed-comment-deletion=a,b] [--handoff] [--done] [--reload]\n" +
         "       inplan signal <file|--remote DOC_ID> [--done] [--reload]\n" +
         '       inplan message <file> "your message"   (relay a note to the editor status bar)\n' +
-        "       inplan comment <file> (--parent-id <id>|--doc|--span \"text\") --text \"...\" [--model NAME] [--may-resolve] [--question <json>]\n" +
+        "       inplan comment <file> (--parent-id <id>|--doc|--span \"text\"|--web-target <json>) --text \"...\" [--model NAME] [--may-resolve] [--question <json>]\n" +
+        "       inplan review <name>.review.html --src <url|path> [--title T]   (create or re-point a page review document)\n" +
         "       inplan relay [--hook <kind> | --text <s> [--activity]]   (agent-hook → editor; resolves the active doc)\n" +
         "       inplan status  <file>\n" +
         "       inplan upload  <file> [--org <slug>] [--repo <name>] [--path <p>] [--evict-lru]   (Collaborate on Cloud)\n" +
@@ -3441,7 +3443,7 @@ export async function main(): Promise<void> {
 
   // `open` is the one command that may be handed a not-yet-existing path: it creates the empty
   // doc below (open-then-fill). Every other command needs the file to already exist.
-  if (cmd !== "open" && !existsSync(file)) {
+  if (cmd !== "open" && cmd !== "review" && !existsSync(file)) {
     process.stderr.write(`inplan ${cmd}: file not found: ${file}\n`);
     process.exit(1);
   }
@@ -3451,6 +3453,28 @@ export async function main(): Promise<void> {
   // field itself — see ./commentAdd.ts). Just rewrites the file; the agent's next `wait` picks it
   // up like any other edit. Usage: `inplan comment <file> (--parent-id <id>|--doc|--span "text")
   // --text "..." [--model NAME] [--may-resolve] [--question <json>]`.
+  if (cmd === "review") {
+    const src = getFlag(args, "src");
+    if (!src) {
+      process.stderr.write("inplan review: usage: inplan review <name>.review.html --src <url|path> [--title T]\n");
+      process.exit(64);
+    }
+    try {
+      const existing = existsSync(file) ? readFileSync(file, "utf8") : null;
+      const { text: nextText, created } = buildReviewDoc(file, existing, { src, ...(getFlag(args, "title") ? { title: getFlag(args, "title")! } : {}) });
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, nextText);
+      output({ status: created ? "created" : "updated", file, src });
+    } catch (err) {
+      if (err instanceof ReviewDocError) {
+        process.stderr.write(`${err.message}\n`);
+        process.exit(64);
+      }
+      throw err;
+    }
+    return;
+  }
+
   if (cmd === "comment") {
     const text = getFlag(args, "text");
     if (!text) {
@@ -3461,6 +3485,16 @@ export async function main(): Promise<void> {
     }
     const parentId = getFlag(args, "parent-id");
     const span = getFlag(args, "span");
+    const webTargetRaw = getFlag(args, "web-target");
+    let webTarget: unknown;
+    if (webTargetRaw !== undefined) {
+      try {
+        webTarget = JSON.parse(webTargetRaw);
+      } catch {
+        process.stderr.write("inplan comment: --web-target must be valid JSON\n");
+        process.exit(64);
+      }
+    }
     const questionRaw = getFlag(args, "question");
     let question: unknown;
     if (questionRaw !== undefined) {
@@ -3483,6 +3517,7 @@ export async function main(): Promise<void> {
         ...(parentId ? { parentId } : {}),
         ...(hasFlag(args, "doc") ? { doc: true } : {}),
         ...(span ? { span } : {}),
+        ...(webTarget !== undefined ? { webTarget } : {}),
         ...(question ? { question } : {}),
         mayResolve: hasFlag(args, "may-resolve"),
       });

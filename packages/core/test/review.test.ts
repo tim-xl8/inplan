@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { describe, expect, it } from "vitest";
+import {
+  checkIntegrity, checkReviewSrc, createReviewBody, isReviewPath, isWebComment, isWebTarget, parse, readReviewSrc,
+  ReviewSrcError, serialize, serializeCanonical, setReviewSrc, type Comment, type WebTarget,
+} from "../src";
+
+const target: WebTarget = { tag: "button", selector: '[data-testid="pay"]', text: "Pay now", box: { x: 8, y: 203, w: 70, h: 21 }, vw: 1280, vh: 762 };
+const base = { author: "Me <m@x.y>", date: "2026-12-10T00:00:00.000Z", resolved: false };
+const web: Comment = { id: "cmt-aaaaaa", anchor: "doc", text: "Make this bigger", target, ...base };
+
+describe("web targets", () => {
+  it("accepts a complete target and optional fields, and rejects malformed ones", () => {
+    expect(isWebTarget(target)).toBe(true);
+    expect(isWebTarget({ ...target, f: "frame1", url: "http://localhost:8000/a.html", title: "A" })).toBe(true);
+    for (const bad of [null, "x", {}, { ...target, tag: "" }, { ...target, selector: "" }, { ...target, box: { x: 1, y: 2, w: 3 } }, { ...target, vw: "1280" }, { ...target, box: { ...target.box, h: NaN } }, { ...target, f: 3 }]) {
+      expect(isWebTarget(bad)).toBe(false);
+    }
+  });
+
+  it("is a document-level root comment with a target", () => {
+    expect(isWebComment(web)).toBe(true);
+    expect(isWebComment({ ...web, target: undefined })).toBe(false);
+    expect(isWebComment({ ...web, parentId: "cmt-bbbbbb" })).toBe(false);
+  });
+
+  it("passes integrity as a doc comment with no body link, and keeps the target through a round trip", () => {
+    const doc = { body: createReviewBody({ src: "http://localhost:8000/a.html" }), comments: [web] };
+    expect(checkIntegrity(doc).ok).toBe(true);
+    const back = parse(serializeCanonical(doc));
+    expect(back.comments[0]!.target).toEqual(target);
+    expect(back.body).toBe(doc.body);
+  });
+
+  it("rejects a malformed target, and a target on a reply or a span comment", () => {
+    const codes = (comments: Comment[], body = "x") => checkIntegrity({ body, comments }).errors.map((e) => e.code);
+    expect(codes([{ ...web, target: { tag: "b" } as unknown as WebTarget }])).toContain("bad_target");
+    expect(codes([web, { ...base, id: "cmt-bbbbbb", parentId: "cmt-aaaaaa", text: "r", target }])).toContain("bad_target");
+    expect(codes([{ ...base, id: "cmt-cccccc", text: "s", target }], "[x](#cmt-cccccc)")).toContain("bad_target");
+  });
+});
+
+describe("review documents", () => {
+  it("recognizes the file name", () => {
+    expect(isReviewPath("/w/reviews/screens.review.html")).toBe(true);
+    expect(isReviewPath("/w/plan.md")).toBe(false);
+    expect(isReviewPath("a.html")).toBe(false);
+  });
+
+  it("writes a wrapper page whose source reads back, with attribute escaping", () => {
+    const src = 'http://localhost:8000/a.html?x=1&y="2"';
+    const body = createReviewBody({ src, title: "A <b>" });
+    expect(body).toContain("<!doctype html>");
+    expect(body).toContain("<title>A &lt;b&gt;</title>");
+    expect(readReviewSrc(body)).toBe(src);
+  });
+
+  it("re-points the source without touching the rest", () => {
+    const body = createReviewBody({ src: "http://localhost:8000/a.html" });
+    const next = setReviewSrc(body, "http://localhost:9000/a.html");
+    expect(readReviewSrc(next)).toBe("http://localhost:9000/a.html");
+    expect(next.match(/localhost:9000/g)).toHaveLength(2); // the data attribute and the src
+    expect(next).toContain("<title>a.html</title>"); // the title is the document's own and is not rewritten
+    expect(() => setReviewSrc("<p>no iframe</p>", "http://x")).toThrow(ReviewSrcError);
+  });
+
+  it("refuses sources that can run script or read other things", () => {
+    for (const bad of ["javascript:alert(1)", "data:text/html,<script>1</script>", "file:///etc/passwd", "ftp://x", ""]) {
+      expect(() => checkReviewSrc(bad)).toThrow(ReviewSrcError);
+    }
+    for (const ok of ["http://localhost:3000/", "https://example.com/a", "artifacts/screens.html", "/workspace/a.html", "C:\\a\\b.html"]) {
+      expect(checkReviewSrc(ok)).toBe(ok);
+    }
+  });
+
+  it("survives serialize/parse with comments, as an HTML file", () => {
+    const text = serialize({ body: createReviewBody({ src: "a.html" }), comments: [web] });
+    expect(text.trimEnd().endsWith("-->")).toBe(true);
+    expect(text.indexOf("</html>")).toBeLessThan(text.indexOf("<!--inplan"));
+    expect(parse(text).comments).toHaveLength(1);
+  });
+});
