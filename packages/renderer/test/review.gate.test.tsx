@@ -113,6 +113,29 @@ describe("ReviewGate", () => {
     void s;
   });
 
+  it("translates page errors and the default author when shown, so a locale switch updates them", async () => {
+    let state: I18nState;
+    const subs = new Set<(s: I18nState) => void>();
+    const setLocale = (locale: string) => { state = { ...state, locale }; subs.forEach((cb) => cb(state)); };
+    const catalogs = { en: EN, xx: { "review.errFile": "XX-FILE {src}", "review.authorYou": "XX-YOU" } };
+    state = { locale: "en", catalogs, available: [{ code: "en", label: "English" }, { code: "xx", label: "XX" }], setLocale };
+    (window as unknown as { api: unknown }).api = { i18n: { get: () => state, subscribe: (cb: (s: I18nState) => void) => (subs.add(cb), () => void subs.delete(cb)) } };
+    const mine: Comment = { ...comment, author: "You" }; // the stored identity before a profile resolves
+    const body = serialize({ body: createReviewBody({ src: "screens/missing.html" }), comments: [mine] });
+    const s = open(body, "/w/a.review.html", (api) => { api.reviewPage = async () => null; });
+    expect((await screen.findByRole("alert")).textContent).toContain("Could not open the source file: screens/missing.html");
+    expect(screen.getByText("You").tagName).toBe("STRONG");
+
+    act(() => setLocale("xx"));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("XX-FILE screens/missing.html"));
+    expect(screen.getByText("XX-YOU").tagName).toBe("STRONG");
+
+    // Stored as written: a later save keeps the identity, not the translation.
+    fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+    await waitFor(() => expect(s.saves.length).toBeGreaterThan(0));
+    expect(parse(s.saves.at(-1)!.content).comments[0]!.author).toBe("You");
+  });
+
   describe("when a save fails", () => {
     const failing = (api: Api, fails: { on: boolean }) => {
       const save = api.save.bind(api);

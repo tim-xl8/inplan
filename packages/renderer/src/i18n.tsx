@@ -181,6 +181,7 @@ export const EN: Catalog = {
   "review.openFailed": "Could not open this document. Try loading it again.",
   "review.unreadable": "This review document is damaged and could not be read. Reload it, or ask the agent to recreate it.",
   "review.reload": "Reload",
+  "review.authorYou": "You",
   "review.noSource": "This review has no source. Set a source and reopen the review.",
   "review.errPage": "This window could not open the source page. Check the address and try again.",
   "review.errFile": "Could not open the source file: {src}. Check that it still exists, then try again.",

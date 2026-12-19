@@ -51,10 +51,10 @@ import { Onboarding, type OnboardingSignals } from "./Onboarding";
 import { ONBOARDING_SAMPLE } from "./onboardingSample";
 import { createMemoryApi } from "./memoryApi";
 import { useT } from "./i18n";
+import { USER_AUTHOR } from "./author";
 import { applySegments, isChange, lineSegments, wordDiff, type DiffSegment, type WordPart } from "./textdiff";
 import { merge3 } from "./merge3";
 
-const USER_AUTHOR = "You";
 const EMPTY: ParsedDocument = { body: "", comments: [] };
 /** A pasted/picked image's filename extension, by MIME type — an explicit map because some
  *  subtypes aren't valid extensions as-is (e.g. "image/svg+xml" → "svg", not "svg+xml"). */

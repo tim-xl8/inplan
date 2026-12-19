@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState, type JSX, type ReactNode } fr
 import { LogEventType, isReviewPath, parse, readReviewSrc, serialize, type ParsedDocument } from "@inplan/core";
 import { AgentThinking } from "../AgentThinking";
 import { hostApi, type Api, type DocPayload, type ProfileState } from "../api";
+import { USER_AUTHOR } from "../author";
 import { useT } from "../i18n";
 import { ReviewView } from "./ReviewView";
 
@@ -40,15 +41,15 @@ export function ReviewGate({ children }: { children: ReactNode }): JSX.Element {
   return <ReviewApp key={attempt} payload={phase.payload} onReload={reload} />;
 }
 
-const authorOf = (p: ProfileState | null | undefined): string => (p?.user ? (p.user.email ? `${p.user.name} <${p.user.email}>` : p.user.name) : "You");
+const authorOf = (p: ProfileState | null | undefined): string => (p?.user ? (p.user.email ? `${p.user.name} <${p.user.email}>` : p.user.name) : USER_AUTHOR);
 
 type Page = NonNullable<Awaited<ReturnType<NonNullable<Api["reviewPage"]>>>>;
-type PageResult = { src: string; attempt: number } & ({ page: Page } | { error: string });
+/** Why the page could not be shown, as a catalog code: translated when rendered, so it follows a locale change. */
+type PageError = "errPage" | "errFile" | "errPrepare";
+type PageResult = { src: string; attempt: number } & ({ page: Page } | { error: PageError });
 
 function ReviewApp({ payload, onReload }: { payload: DocPayload; onReload: () => void }): JSX.Element {
   const t = useT();
-  const tRef = useRef(t);
-  tRef.current = t; // read inside the page effect, which must not restart when the locale does
   const api = hostApi();
   const [doc, setDoc] = useState<ParsedDocument | null>(() => safeParse(payload.content));
   const [thinking, setThinking] = useState(payload.agentTurn === true);
@@ -86,25 +87,22 @@ function ReviewApp({ payload, onReload }: { payload: DocPayload; onReload: () =>
     setResult(null);
     if (!src) return;
     let live = true;
-    const unavailable = (error: string) => { if (live) setResult({ src, attempt, error }); };
-    const tr = tRef.current;
+    const unavailable = (error: PageError) => { if (live) setResult({ src, attempt, error }); };
     // Hosts without a mapping can still frame a web URL without the picker.
     void Promise.resolve().then(() => api.reviewPage ? api.reviewPage(src) : /^https?:/i.test(src) ? { url: src } : null).then(
       (page) => {
         if (!live) return;
         if (page?.url) setResult({ src, attempt, page });
-        else unavailable(/^https?:/i.test(src)
-          ? tr("review.errPage")
-          : tr("review.errFile", { src }));
+        else unavailable(/^https?:/i.test(src) ? "errPage" : "errFile");
       },
-      () => unavailable(tr("review.errPrepare")),
+      () => unavailable("errPrepare"),
     );
     return () => { live = false; };
   }, [api, src, attempt]);
   const current = result?.src === src && result.attempt === attempt ? result : null;
   const page = current && "page" in current ? current.page : null;
   const pageStatus = !src ? { error: t("review.noSource") }
-    : current && "error" in current ? { error: current.error, retry: () => setAttempt((n) => n + 1) }
+    : current && "error" in current ? { error: t(`review.${current.error}`, { src: current.src }), retry: () => setAttempt((n) => n + 1) }
     : !page ? "loading" as const : undefined;
 
   const persist = useCallback(

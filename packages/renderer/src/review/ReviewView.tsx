@@ -7,6 +7,7 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import type { ParsedDocument, WebTarget } from "@inplan/core";
+import { USER_AUTHOR } from "../author";
 import { useT } from "../i18n";
 import { addReply, addWebComment, deleteComment, setResolved } from "../docOps";
 import { createRadioWrightAdapter, type PageAdapter } from "./adapter";
@@ -341,11 +342,11 @@ function ThreadCard(p: {
         {t.found === "text" && <span className="ap-review-badge">{tr("review.badgeFoundByText")}</span>}
       </button>
       <p className="ap-review-text">
-        <strong>{displayName(root.author)}</strong> {root.text}
+        <strong>{root.author === USER_AUTHOR ? tr("review.authorYou") : displayName(root.author)}</strong> {root.text}
       </p>
       {t.thread.replies.map((r) => (
         <p key={r.id} className="ap-review-text ap-review-reply">
-          <strong>{displayName(r.author)}</strong> {r.text}
+          <strong>{r.author === USER_AUTHOR ? tr("review.authorYou") : displayName(r.author)}</strong> {r.text}
         </p>
       ))}
       {agentSuggestsResolve(t) && !root.resolved && <div className="ap-review-badge">{tr("review.agentSuggests")}</div>}
