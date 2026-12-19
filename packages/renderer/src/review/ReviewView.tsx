@@ -5,7 +5,7 @@
 // comment is a document-level comment carrying the element's WebTarget, so everything the Markdown
 // editor does with threads (replies, resolve, the agent's resolve suggestion) works the same here.
 
-import { useEffect, useMemo, useRef, useState, type JSX } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type JSX } from "react";
 import type { ParsedDocument, WebTarget } from "@inplan/core";
 import { addReply, addWebComment, deleteComment, setResolved } from "../docOps";
 import { createRadioWrightAdapter, type PageAdapter } from "./adapter";
@@ -16,6 +16,8 @@ export interface ReviewViewProps {
   /** "Name <email>" of the human, for the comments they write. */
   author: string;
   readOnly?: boolean;
+  readOnlyReason?: string;
+  pageStatus?: "loading" | { error: string; retry?: () => void };
   /** Where the page is shown: the iframe's address. Null when the host cannot show this source. */
   pageUrl: string | null;
   /** The origin of that address when it is a RadioWright viewer, which enables picking. Absent: view only. */
@@ -45,6 +47,11 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
   // then shows the plain source, view only (`viewOnly`), until the user retries.
   const [failure, setFailure] = useState<string | null>(null);
   const [viewOnly, setViewOnly] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [reload, setReload] = useState(0);
+  const modeHintId = useId();
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
   const pageUrl = viewOnly && props.fallbackUrl ? props.fallbackUrl : props.pageUrl;
   const viewerOrigin = viewOnly && props.fallbackUrl ? undefined : props.viewerOrigin;
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -61,20 +68,36 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
   docRef.current = doc;
 
   useEffect(() => {
+    setFailure(null);
+    setReady(false);
+    setMode(false);
+    setFound({});
     const frame = frameRef.current;
-    if (!frame || !pageUrl) return;
+    if (!frame || !pageUrl || viewOnly) { setAdapter(null); return; }
     const a = props.createAdapter ? props.createAdapter(frame) : viewerOrigin ? createRadioWrightAdapter(frame, viewerOrigin) : null;
     setAdapter(a);
     if (!a) return;
-    // No word from the page in time (a hung server, a page that never ran the picker) is a failure too.
-    const timer = setTimeout(() => setFailure("The page did not load with comments in time."), PAGE_LOAD_TIMEOUT_MS);
-    void a.ready.then(() => {
+    let live = true;
+    let failed = false;
+    const timer = setTimeout(() => fail("The page did not load with comments in time."), PAGE_LOAD_TIMEOUT_MS);
+    function fail(message: string) {
+      if (!live) return;
       clearTimeout(timer);
-      setFailure(null);
-    });
+      failed = true;
+      setMode(false);
+      setReady(false);
+      setFailure(message);
+    }
+    void a.ready.then(() => {
+      if (!live) return;
+      clearTimeout(timer);
+      if (!failed) setReady(true);
+    }, () => fail("Could not start commenting on this page."));
     const off = [
-      ...(a.onError ? [a.onError((e) => setFailure(e.message))] : []),
+      ...(a.onError ? [a.onError((e) => fail(e.message))] : []),
+      ...(a.onCancel ? [a.onCancel(() => { if (live) setMode(false); })] : []),
       a.onPick((target) => {
+        if (!live || readOnlyRef.current || failed) return;
         setDraft({ target, text: "" });
         setMode(false);
       }),
@@ -82,14 +105,25 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
       a.onStates((next) => setFound((prev) => (sameStates(prev, next) ? prev : next))),
     ];
     return () => {
+      live = false;
       clearTimeout(timer);
       off.forEach((f) => f());
       a.destroy();
-      setAdapter(null);
     };
-    // The adapter is tied to the iframe and where it points, not to the document or render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pageUrl, viewerOrigin, viewOnly]);
+    // createAdapter is an injection seam, not a dependency of the iframe lifecycle.
+  }, [pageUrl, viewerOrigin, viewOnly, reload]);
+
+  useEffect(() => { if (readOnly) setMode(false); }, [readOnly]);
+  useEffect(() => {
+    if (!mode) return;
+    const cancel = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing) return;
+      e.preventDefault();
+      setMode(false);
+    };
+    window.addEventListener("keydown", cancel);
+    return () => window.removeEventListener("keydown", cancel);
+  }, [mode]);
 
   const all = useMemo(() => webThreads(doc, found), [doc, found]);
   const shown = visibleThreads(all, { showDangling, showResolved });
@@ -102,21 +136,29 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
   useEffect(() => adapter?.setPins(JSON.parse(pinsJson)), [adapter, pinsJson]);
 
   const addComment = () => {
-    if (!draft || !draft.text.trim()) return;
+    if (readOnly || !draft || !draft.text.trim()) return;
     const res = addWebComment(doc, draft.target, { text: draft.text.trim(), author });
     onChange(res.doc);
     setDraft(null);
     setActiveId(res.id);
   };
 
-  const canPick = !!adapter && !readOnly;
+  const canPick = !!adapter && ready && !readOnly && !failure;
+  const hint = readOnly ? props.readOnlyReason ?? "This review is read-only."
+    : mode ? "Select an element, or press Esc to cancel."
+    : failure ? "Commenting is unavailable until the page is ready."
+    : props.pageStatus === "loading" || (adapter && !ready) ? "Waiting for the page to load."
+    : !pageUrl ? "Open a source before commenting."
+    : viewOnly ? "Comments are off for this preview."
+    : !canPick ? "Viewing only: this host cannot pick elements on this page." : null;
 
   return (
-    <div className="ap-review">
+    <div className="ap-review-window">
       <div className="ap-review-bar" role="toolbar" aria-label="Review">
-        <button type="button" aria-pressed={mode} disabled={!canPick} onClick={() => setMode((m) => !m)} title="Comment on an element of the page">
-          {mode ? "Pick an element…" : "Comment"}
+        <button className="ap-iconbtn ap-review-button" type="button" aria-pressed={mode && canPick} disabled={!canPick} onClick={() => setMode((m) => !m)} aria-describedby={hint ? modeHintId : undefined}>
+          Comment on element
         </button>
+        {hint && <span id={modeHintId} className="ap-review-hint">{hint}</span>}
         <label>
           <input type="checkbox" checked={showDangling} onChange={(e) => setShowDangling(e.target.checked)} /> Detached ({stats.dangling})
         </label>
@@ -125,7 +167,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
         </label>
         <span className="ap-review-spacer" />
         {onFinishTurn && !readOnly && (
-          <button type="button" onClick={onFinishTurn}>
+          <button className="ap-iconbtn ap-review-button" type="button" onClick={onFinishTurn}>
             Finish turn
           </button>
         )}
@@ -135,8 +177,9 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
           {failure && !viewOnly && (
             <div className="ap-review-note ap-review-fail" role="alert">
               <span>{failure}</span>
+              <button className="ap-iconbtn ap-review-button" type="button" onClick={() => setReload((n) => n + 1)}>Retry</button>
               {props.fallbackUrl && (
-                <button type="button" onClick={() => setViewOnly(true)}>
+                <button className="ap-iconbtn ap-review-button" type="button" onClick={() => setViewOnly(true)}>
                   Open without comments
                 </button>
               )}
@@ -146,6 +189,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
             <div className="ap-review-note">
               <span>Viewing only: comments are off for this page.</span>
               <button
+                className="ap-iconbtn ap-review-button"
                 type="button"
                 onClick={() => {
                   setViewOnly(false);
@@ -157,37 +201,49 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
             </div>
           )}
           {pageUrl ? (
-            <iframe ref={frameRef} title="Reviewed page" src={pageUrl} />
+            <iframe key={reload} ref={frameRef} title="Reviewed page" src={pageUrl} />
+          ) : props.pageStatus === "loading" ? (
+            <p className="ap-review-empty ap-review-loading" role="status"><span className="ap-spinner-sm" aria-hidden="true" /> Loading source preview…</p>
           ) : (
-            <p className="ap-review-empty">This page cannot be shown here.</p>
+            <div className="ap-review-empty" role="alert">
+              <p>{props.pageStatus?.error ?? "This page cannot be shown here."}</p>
+              {props.pageStatus?.retry && <button className="ap-iconbtn ap-review-button" type="button" onClick={props.pageStatus.retry}>Retry</button>}
+            </div>
           )}
-          {pageUrl && !viewerOrigin && !props.createAdapter && !viewOnly && <p className="ap-review-note">Viewing only: this host cannot pick elements on this page.</p>}
         </div>
         <aside className="ap-review-rail" aria-label="Comments">
-          {draft && (
+          {draft && !readOnly && (
             <div className="ap-review-card ap-review-draft">
               <div className="ap-review-target">New comment on {label(draft.target)}</div>
               <textarea
                 autoFocus
+                className="ap-profile-input"
                 aria-label="Comment text"
+                placeholder="Write a comment (⌘/Ctrl+Enter to add)"
                 value={draft.text}
                 onChange={(e) => setDraft({ ...draft, text: e.target.value })}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) addComment();
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    addComment();
+                  }
                   if (e.key === "Escape") setDraft(null);
                 }}
               />
               <div className="ap-review-actions">
-                <button type="button" onClick={addComment} disabled={!draft.text.trim()}>
+                <button className="ap-iconbtn ap-review-button" type="button" onClick={addComment} disabled={!draft.text.trim()}>
                   Add comment
                 </button>
-                <button type="button" onClick={() => setDraft(null)}>
+                <button className="ap-iconbtn ap-review-button" type="button" onClick={() => setDraft(null)}>
                   Cancel
                 </button>
               </div>
             </div>
           )}
-          {shown.length === 0 && !draft && <p className="ap-review-empty">No comments yet. Choose Comment, then click an element.</p>}
+          {shown.length === 0 && (!draft || readOnly) && <p className="ap-review-empty">{all.length
+            ? `No comments match these filters. ${all.length} hidden.`
+            : canPick ? "No comments yet. Choose Comment on element, then select an element." : "No comments yet."}</p>}
           {shown.map((t) => (
             <ThreadCard
               key={t.thread.root.id}
@@ -221,10 +277,20 @@ function ThreadCard(p: {
   const { t } = p;
   const root = t.thread.root;
   const [reply, setReply] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (p.readOnly) setConfirmDelete(false); }, [p.readOnly]);
+  const cancelDelete = () => { setConfirmDelete(false); deleteButton.current?.focus(); };
+  const submitReply = () => {
+    const text = reply.trim();
+    if (!text || p.readOnly) return;
+    p.onReply(text);
+    setReply("");
+  };
   const dangling = isDangling(t);
   return (
     <div className={`ap-review-card${p.active ? " active" : ""}${dangling ? " dangling" : ""}${root.resolved ? " resolved" : ""}`} data-comment-id={root.id}>
-      <button type="button" className="ap-review-head" onClick={p.onSelect}>
+      <button className="ap-review-thread-head" type="button" onClick={p.onSelect}>
         <span className="ap-review-n">{t.n}</span>
         <span className="ap-review-target">{label(t.target)}</span>
         {dangling && <span className="ap-review-badge">Detached</span>}
@@ -240,26 +306,34 @@ function ThreadCard(p: {
       ))}
       {agentSuggestsResolve(t) && !root.resolved && <div className="ap-review-badge">Agent suggests resolving</div>}
       {!p.readOnly && (
-        <div className="ap-review-actions">
-          <input
-            aria-label={`Reply to comment ${t.n}`}
-            value={reply}
-            placeholder="Reply"
-            onChange={(e) => setReply(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && reply.trim()) {
-                p.onReply(reply.trim());
-                setReply("");
-              }
-            }}
-          />
-          <button type="button" onClick={() => p.onResolved(!root.resolved)}>
-            {root.resolved ? "Reopen" : "Resolve"}
-          </button>
-          <button type="button" onClick={p.onDelete} aria-label={`Delete comment ${t.n}`}>
-            Delete
-          </button>
-        </div>
+        <>
+          <form className="ap-review-actions ap-review-reply-form" onSubmit={(e) => { e.preventDefault(); submitReply(); }}>
+            <input className="ap-profile-input" aria-label={`Reply to comment ${t.n}`} value={reply} placeholder="Write a reply"
+              onChange={(e) => setReply(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter") return;
+                e.preventDefault();
+                if (!e.nativeEvent.isComposing && e.keyCode !== 229) submitReply();
+              }} />
+            <button className="ap-iconbtn ap-review-button" type="submit" disabled={!reply.trim()}>Reply</button>
+          </form>
+          <div className="ap-review-actions">
+            <button className="ap-iconbtn ap-review-button" type="button" onClick={() => p.onResolved(!root.resolved)}>
+              {root.resolved ? "Reopen" : "Resolve"}
+            </button>
+            <button className="ap-iconbtn ap-review-button ap-review-delete" type="button" ref={deleteButton}
+              onClick={() => setConfirmDelete(true)} aria-label={`Delete comment ${t.n}`} aria-expanded={confirmDelete}>Delete</button>
+          </div>
+          {confirmDelete && (
+            <div className="ap-review-confirm" onKeyDown={(e) => { if (e.key === "Escape") cancelDelete(); }}>
+              <p>Delete this thread and all its replies?</p>
+              <div className="ap-review-actions">
+                <button className="ap-iconbtn ap-review-button" type="button" autoFocus onClick={cancelDelete}>Cancel</button>
+                <button className="ap-iconbtn ap-review-button ap-review-delete" type="button" onClick={p.onDelete}>Delete thread</button>
+              </div>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

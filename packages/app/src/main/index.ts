@@ -17,7 +17,7 @@ import { track, type TelemetryProps } from "./telemetry";
 import { registerPluginScheme, handlePluginScheme, pluginInfo, startDesktopPlugin, stopDesktopPlugin } from "./desktopPlugin";
 import { startCloudSignIn, type CloudSignIn } from "./cloudAuth";
 import { aboutPanelOptions } from "./aboutPanel";
-import { createReviewHost } from "./reviewHost";
+import { bindReviewWindowLifecycle, createReviewHost, reviewPageHandler } from "./reviewHost";
 import { startReviewSource } from "@inplan/review-proxy";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -508,6 +508,7 @@ function createWindow(): void {
   });
   w.webContents.once("did-fail-load", reveal);
   w.webContents.once("render-process-gone", reveal);
+  bindReviewWindowLifecycle(reviewHost, w);
   // The renderer's <title> would otherwise overwrite our window title — keep ours.
   win.on("page-title-updated", (e) => e.preventDefault());
   setDocTitle(session?.paths.file ?? null);
@@ -559,7 +560,6 @@ function createWindow(): void {
   });
 
   win.on("closed", () => {
-    void reviewHost.closeAll();
     stopWatching?.();
     void stopDesktopPlugin();
     win = null;
@@ -572,7 +572,7 @@ function registerIpc(): void {
     return session.load();
   });
   // Review documents: where the editor frames the page its source names (a loopback proxy with the picker).
-  ipcMain.handle("review:page", (_e, src: unknown) => (session && win && typeof src === "string" ? reviewHost.page(src, session.paths.file, win.webContents.getURL()) : null));
+  ipcMain.handle("review:page", (event, src: unknown) => reviewPageHandler(reviewHost, session, win, event, src));
   ipcMain.handle("doc:save", (_e, content: string, options: SaveOptions) => {
     session?.save(content, options);
   });

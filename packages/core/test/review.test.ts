@@ -56,6 +56,18 @@ describe("review documents", () => {
     expect(readReviewSrc(body)).toBe(src);
   });
 
+  it("preserves literal HTML entities in the source on create and re-point", () => {
+    const src = "artifacts/a&amp;b.html";
+    const body = createReviewBody({ src });
+    expect(body).toContain('data-inplan-src="artifacts/a&amp;amp;b.html" src="artifacts/a&amp;amp;b.html"');
+    expect(readReviewSrc(body)).toBe(src);
+
+    const nextSrc = "artifacts/a&quot;b.html";
+    const next = setReviewSrc(body, nextSrc);
+    expect(next).toContain('data-inplan-src="artifacts/a&amp;quot;b.html" src="artifacts/a&amp;quot;b.html"');
+    expect(readReviewSrc(next)).toBe(nextSrc);
+  });
+
   it("re-points the source without touching the rest", () => {
     const body = createReviewBody({ src: "http://localhost:8000/a.html" });
     const next = setReviewSrc(body, "http://localhost:9000/a.html");

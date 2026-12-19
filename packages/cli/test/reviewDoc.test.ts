@@ -1,12 +1,108 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parse, readReviewSrc } from "@inplan/core";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { addComment, AddCommentError } from "../src/commentAdd";
 import { buildReviewDoc, ReviewDocError } from "../src/reviewDoc";
 
 const FILE = "/w/reviews/screens.review.html";
 const target = { tag: "h2", selector: "section:nth-of-type(1) > h2", text: "Balance", box: { x: 8, y: 120, w: 1264, h: 28 }, vw: 1280, vh: 762 };
+
+describe("inplan review (built CLI)", () => {
+  const cli = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "cli.js");
+  const src = "https://example.test/preview.html";
+  let home: string;
+
+  beforeAll(() => {
+    if (!existsSync(cli)) throw new Error(`${cli} is missing — run \`npm run build -w @inplan/cli\` first`);
+  });
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "inplan-review-cli-"));
+  });
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  function run(...args: string[]) {
+    return spawnSync(process.execPath, [cli, ...args], {
+      cwd: home,
+      env: { ...process.env, INPLAN_HOME: home, INPLAN_SIDECAR_DIR: join(home, "sidecars"), CI: "1" },
+      encoding: "utf8",
+      timeout: 15_000,
+    });
+  }
+
+  it("creates missing parent directories and re-points the review without losing its title or comments", () => {
+    const file = join(home, "nested", "reviews", "screens.review.html");
+    const created = run("review", file, "--src", src, "--title", "Screens & notes");
+    expect(created.status, created.error?.message ?? created.stderr).toBe(0);
+    expect(JSON.parse(created.stdout)).toMatchObject({ status: "created", file, src });
+    const initial = parse(readFileSync(file, "utf8"));
+    expect(readReviewSrc(initial.body)).toBe(src);
+    expect(initial.body).toContain("<title>Screens &amp; notes</title>");
+    expect(initial.comments).toEqual([]);
+
+    const commented = run("comment", file, "--web-target", JSON.stringify(target), "--text", "Make this larger.");
+    expect(commented.status, commented.error?.message ?? commented.stderr).toBe(0);
+    const beforeUpdate = parse(readFileSync(file, "utf8"));
+    expect(beforeUpdate.comments).toMatchObject([{ anchor: "doc", text: "Make this larger.", target }]);
+
+    const nextSrc = "https://example.test/updated.html";
+    const updated = run("review", file, "--src", nextSrc);
+    expect(updated.status, updated.error?.message ?? updated.stderr).toBe(0);
+    expect(JSON.parse(updated.stdout)).toMatchObject({ status: "updated", file, src: nextSrc });
+    const final = parse(readFileSync(file, "utf8"));
+    expect(readReviewSrc(final.body)).toBe(nextSrc);
+    expect(final.body).toContain(` src="${nextSrc}"`);
+    expect(final.body).toContain("<title>Screens &amp; notes</title>");
+    expect(final.comments).toEqual(beforeUpdate.comments);
+  });
+
+  it("requires --src before creating any parent directories", () => {
+    const dir = join(home, "nested");
+    const r = run("review", join(dir, "screens.review.html"));
+    expect(r.status).toBe(64);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toMatch(/usage: inplan review .*--src/);
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it("rejects an output name without the .review.html suffix", () => {
+    const file = join(home, "screens.html");
+    const r = run("review", file, "--src", src);
+    expect(r.status).toBe(64);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toContain("file name must end in .review.html");
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it("leaves an existing non-review file untouched even if its suffix is valid", () => {
+    const file = join(home, "screens.review.html");
+    const original = "<!doctype html>\n<title>Existing page</title>\n";
+    writeFileSync(file, original);
+    const r = run("review", file, "--src", src);
+    expect(r.status).toBe(64);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toContain("exists but is not a review document");
+    expect(readFileSync(file, "utf8")).toBe(original);
+  });
+
+  it("rejects malformed --web-target JSON without changing the review", () => {
+    const file = join(home, "screens.review.html");
+    const original = buildReviewDoc(file, null, { src }).text;
+    writeFileSync(file, original);
+    const r = run("comment", file, "--web-target", "{bad", "--text", "Make this larger.");
+    expect(r.status).toBe(64);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toContain("--web-target must be valid JSON");
+    expect(readFileSync(file, "utf8")).toBe(original);
+  });
+});
 
 describe("buildReviewDoc", () => {
   it("creates a document around the source", () => {

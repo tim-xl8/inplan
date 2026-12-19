@@ -70,6 +70,20 @@ describe("page that fails to load through the proxy", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("keeps the current error when a replaced adapter becomes ready", async () => {
+    let complete!: () => void;
+    const old = adapter(new Promise<void>((resolve) => { complete = resolve; }));
+    const next = adapter();
+    const node = (page: string, a: PageAdapter) => <ReviewView doc={doc} author="Me" pageUrl={page} onChange={() => {}} createAdapter={() => a} />;
+    const mounted = render(node("http://localhost/a", old.a));
+    old.fail("old failure");
+    mounted.rerender(node("http://localhost/b", next.a));
+    expect(screen.queryByRole("alert")).toBeNull();
+    next.fail("new failure");
+    await act(async () => complete());
+    expect(screen.getByRole("alert").textContent).toContain("new failure");
+  });
+
   it("without a fallback address it only explains", () => {
     const { a, fail } = adapter();
     view(a, "");
@@ -88,6 +102,6 @@ describe("with the real adapter", () => {
     expect(screen.getByRole("alert").textContent).toContain("redirects elsewhere");
     fireEvent.click(screen.getByRole("button", { name: "Open without comments" }));
     expect(document.querySelector("iframe")!.getAttribute("src")).toBe("http://site.test/");
-    expect((screen.getByRole("button", { name: "Comment" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Comment on element" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

@@ -199,6 +199,11 @@
   }, true);
   document.addEventListener('keydown', function (e) {
     if (!on) return;
+    if (e.key === 'Escape') {
+      swallow(e);
+      post({ op: 'cancel' });
+      return;
+    }
     if (hovered && (e.key === 'ArrowUp' || (e.key === 'ArrowDown' && up > 0))) {
       if (e.key === 'ArrowUp') up++; else up--;
       var el = current();

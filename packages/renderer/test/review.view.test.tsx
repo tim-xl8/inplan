@@ -47,9 +47,15 @@ function setup(comments: Comment[] = [], props: Partial<React.ComponentProps<typ
 }
 
 describe("ReviewView", () => {
-  it("turns on picking from the toolbar, and a pick opens the composer and turns picking off", () => {
+  it("keeps the button name stable, cancels picking on Escape, and opens the composer on a pick", async () => {
     const s = setup();
-    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    await act(() => s.a.ready);
+    const toggle = screen.getByRole("button", { name: "Comment on element" });
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Comment on element" }));
     expect(s.a.setCommentMode).toHaveBeenLastCalledWith(true);
     s.pick();
     expect(s.a.setCommentMode).toHaveBeenLastCalledWith(false);
@@ -131,12 +137,27 @@ describe("ReviewView", () => {
     const s = setup([web("cmt-aaaaaa", "one")]);
     const input = screen.getByLabelText("Reply to comment 1");
     fireEvent.change(input, { target: { value: "on it" } });
-    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    expect(s.onChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
     expect((s.onChange.mock.calls[0]![0] as ParsedDocument).comments.at(-1)).toMatchObject({ parentId: "cmt-aaaaaa", text: "on it" });
     fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
     expect((s.onChange.mock.calls[1]![0] as ParsedDocument).comments[0]!.resolved).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Delete comment 1" }));
+    expect(screen.getByText("Delete this thread and all its replies?")).toBeTruthy();
+    expect(s.onChange).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(s.onChange).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "Delete comment 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete thread" }));
     expect((s.onChange.mock.calls[2]![0] as ParsedDocument).comments).toHaveLength(0);
+  });
+
+  it("explains when existing comments are hidden by filters", () => {
+    setup([web("cmt-aaaaaa", "done", { resolved: true })]);
+    expect(screen.getByText("No comments match these filters. 1 hidden.")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText(/Resolved/));
+    expect(screen.getByText(/done/)).toBeTruthy();
   });
 
   it("shows the agent's resolve suggestion", () => {
@@ -146,13 +167,13 @@ describe("ReviewView", () => {
 
   it("cannot pick or change anything when read only", () => {
     setup([web("cmt-aaaaaa", "one")], { readOnly: true });
-    expect((screen.getByRole("button", { name: "Comment" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Comment on element" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
   });
 
   it("is view only when the host cannot pick, and says so", () => {
     render(<ReviewView doc={doc()} author="a" pageUrl="https://example.com/" onChange={() => {}} />);
-    expect((screen.getByRole("button", { name: "Comment" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Comment on element" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(/cannot pick elements/)).toBeTruthy();
   });
 

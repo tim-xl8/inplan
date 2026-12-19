@@ -4,8 +4,8 @@
 // the page review view; anything else gets `children`, the Markdown editor, untouched.
 
 import { useCallback, useEffect, useRef, useState, type JSX, type ReactNode } from "react";
-import { isReviewPath, parse, readReviewSrc, serialize, type ParsedDocument } from "@inplan/core";
-import { hostApi, type DocPayload, type ProfileState } from "../api";
+import { LogEventType, isReviewPath, parse, readReviewSrc, serialize, type ParsedDocument } from "@inplan/core";
+import { hostApi, type Api, type DocPayload, type ProfileState } from "../api";
 import { ReviewView } from "./ReviewView";
 
 type Phase = { kind: "checking" } | { kind: "other" } | { kind: "review"; payload: DocPayload };
@@ -29,11 +29,15 @@ export function ReviewGate({ children }: { children: ReactNode }): JSX.Element {
 
 const authorOf = (p: ProfileState | null | undefined): string => (p?.user ? (p.user.email ? `${p.user.name} <${p.user.email}>` : p.user.name) : "You");
 
+type Page = NonNullable<Awaited<ReturnType<NonNullable<Api["reviewPage"]>>>>;
+type PageResult = { src: string; attempt: number } & ({ page: Page } | { error: string });
+
 function ReviewApp({ payload }: { payload: DocPayload }): JSX.Element {
   const api = hostApi();
   const [doc, setDoc] = useState<ParsedDocument | null>(() => safeParse(payload.content));
   const [thinking, setThinking] = useState(payload.agentTurn === true);
-  const [page, setPage] = useState<{ url: string | null; viewerOrigin?: string; fallbackUrl?: string } | null>(null);
+  const [result, setResult] = useState<PageResult | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [profile, setProfile] = useState<ProfileState | null>(() => api.profile?.get() ?? null);
   const docRef = useRef(doc);
   docRef.current = doc;
@@ -56,41 +60,64 @@ function ReviewApp({ payload }: { payload: DocPayload }): JSX.Element {
 
   const src = doc ? readReviewSrc(doc.body) : null;
   useEffect(() => {
+    setResult(null);
+    if (!src) return;
     let live = true;
-    if (!src) return setPage({ url: null });
-    // The host decides how a source is shown; without one the source is framed as is, view only.
-    (api.reviewPage ? api.reviewPage(src) : Promise.resolve({ url: /^https?:/i.test(src) ? src : null })).then(
-      (r) => live && setPage(r ?? { url: null }),
-      () => live && setPage({ url: null }),
+    const unavailable = (error: string) => { if (live) setResult({ src, attempt, error }); };
+    // Hosts without a mapping can still frame a web URL without the picker.
+    void Promise.resolve().then(() => api.reviewPage ? api.reviewPage(src) : /^https?:/i.test(src) ? { url: src } : null).then(
+      (page) => {
+        if (!live) return;
+        if (page?.url) setResult({ src, attempt, page });
+        else unavailable(/^https?:/i.test(src)
+          ? "This window could not open the source page. Check the address and try again."
+          : `Could not open the source file: ${src}. Check that it still exists, then try again.`);
+      },
+      () => unavailable("Could not prepare the source preview. Try again."),
     );
-    return () => {
-      live = false;
-    };
-  }, [api, src]);
+    return () => { live = false; };
+  }, [api, src, attempt]);
+  const current = result?.src === src && result.attempt === attempt ? result : null;
+  const page = current && "page" in current ? current.page : null;
+  const pageStatus = !src ? { error: "This review has no source. Set a source and reopen the review." }
+    : current && "error" in current ? { error: current.error, retry: () => setAttempt((n) => n + 1) }
+    : !page ? "loading" as const : undefined;
 
   const onChange = useCallback(
     (next: ParsedDocument) => {
+      if (payload.readOnly === true || thinking) return;
       setDoc(next);
       void api.save(serialize(next), { kind: "backup", cadence: "turn" });
     },
-    [api],
+    [api, payload.readOnly, thinking],
   );
 
   const finishTurn = useCallback(() => {
-    if (!docRef.current) return;
+    if (!docRef.current || payload.readOnly === true || thinking) return;
     void api.save(serialize(docRef.current), { kind: "canonical", cadence: "turn" });
     setThinking(true);
-  }, [api]);
+  }, [api, payload.readOnly, thinking]);
 
   if (!doc) return <div className="ap-app ap-review-empty">This review document could not be read.</div>;
   return (
     <div className="ap-app">
-      {thinking && <div className="ap-review-thinking">Agent is thinking…</div>}
+      {thinking && (
+        <div className="ap-thinking ap-review-thinking">
+          <span role="status">Agent is thinking…</span>
+          {payload.readOnly !== true && <button type="button" className="ap-takeback" onClick={() => {
+            setThinking(false);
+            void api.logAction(LogEventType.HumanReclaimed);
+          }}>Take back control</button>}
+        </div>
+      )}
       <ReviewView
+        key={src}
         doc={doc}
         author={authorOf(profile)}
         readOnly={payload.readOnly === true || thinking}
+        {...(thinking ? { readOnlyReason: "Comments are paused while the agent has the turn." } : {})}
         pageUrl={page?.url ?? null}
+        {...(pageStatus ? { pageStatus } : {})}
         {...(page?.viewerOrigin ? { viewerOrigin: page.viewerOrigin } : {})}
         {...(page?.fallbackUrl ? { fallbackUrl: page.fallbackUrl } : {})}
         onChange={onChange}

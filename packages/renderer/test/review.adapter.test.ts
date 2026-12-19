@@ -56,6 +56,20 @@ describe("RadioWright adapter", () => {
     expect(pick).not.toHaveBeenCalled();
   });
 
+  it("reports cancellation only from the current frame and origin", () => {
+    const { adapter, from } = setup();
+    const cancel = vi.fn();
+    const off = adapter.onCancel!(cancel);
+    from({ rw: "comment", op: "cancel" }, "https://other.test");
+    from({ rw: "comment", op: "cancel" }, ORIGIN, {});
+    expect(cancel).not.toHaveBeenCalled();
+    from({ rw: "comment", op: "cancel" });
+    off();
+    from({ rw: "comment", op: "cancel" });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    adapter.destroy();
+  });
+
   it("stops listening after destroy, and an unsubscribed callback is not called", () => {
     const { adapter, from } = setup();
     const a = vi.fn(), b = vi.fn();

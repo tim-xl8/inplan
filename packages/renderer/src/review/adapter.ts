@@ -13,6 +13,7 @@ export interface PageAdapter {
   setPins(pins: PagePin[]): void;
   focus(id: string): void;
   onPick(cb: (t: WebTarget) => void): () => void;
+  onCancel?(cb: () => void): () => void;
   onPinClick(cb: (id: string) => void): () => void;
   onStates(cb: (states: Record<string, FoundBy>) => void): () => void;
   /** The page could not be shown (the desktop proxy's error page reports this). Optional: a viewer that cannot fail has none. */
@@ -32,6 +33,7 @@ const isFoundBy = (v: unknown): v is FoundBy => v === "selector" || v === "text"
 /** `frame` shows the RadioWright viewer at `viewerOrigin`. Only that window and origin are listened to. */
 export function createRadioWrightAdapter(frame: HTMLIFrameElement, viewerOrigin: string): PageAdapter {
   const picks = new Set<(t: WebTarget) => void>();
+  const cancels = new Set<() => void>();
   const clicks = new Set<(id: string) => void>();
   const states = new Set<(s: Record<string, FoundBy>) => void>();
   const errors = new Set<(e: PageError) => void>();
@@ -54,6 +56,7 @@ export function createRadioWrightAdapter(frame: HTMLIFrameElement, viewerOrigin:
       send({ op: "pins", pins });
       resolveReady();
     } else if (m.op === "pick" && m.target) picks.forEach((cb) => cb(m.target!));
+    else if (m.op === "cancel") cancels.forEach((cb) => cb());
     else if (m.op === "pin" && typeof m.id === "string") clicks.forEach((cb) => cb(m.id!));
     else if (m.op === "error") {
       const err = { code: typeof m.code === "string" ? m.code : "error", message: typeof m.message === "string" ? m.message.slice(0, 500) : "The page could not be shown." };
@@ -81,6 +84,7 @@ export function createRadioWrightAdapter(frame: HTMLIFrameElement, viewerOrigin:
     },
     focus: (id) => send({ op: "focus", id }),
     onPick: (cb) => sub(picks, cb),
+    onCancel: (cb) => sub(cancels, cb),
     onPinClick: (cb) => sub(clicks, cb),
     onStates: (cb) => sub(states, cb),
     onError: (cb) => sub(errors, cb),
