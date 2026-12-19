@@ -85,10 +85,10 @@ describe("review documents", () => {
   });
 
   it("refuses sources that can run script or read other things", () => {
-    for (const bad of ["javascript:alert(1)", "data:text/html,<script>1</script>", "file:///etc/passwd", "ftp://x", "", " JavaScript:alert(1)", "\tjavascript:alert(1)", "java\tscript:alert(1)", "java\nscript:alert(1)", "VBScript:msgbox(1)", "//evil.test/x", "\\\\evil.test\\x"]) {
+    for (const bad of ["javascript:alert(1)", "data:text/html,<script>1</script>", "file:///etc/passwd", "ftp://x", "", " JavaScript:alert(1)", "\tjavascript:alert(1)", "java\tscript:alert(1)", "java\nscript:alert(1)", "VBScript:msgbox(1)", "//evil.test/x", "\\\\evil.test\\x", "a\u007fb.html", "java\u007fscript:alert(1)", "ab:c/d.html", "Data:text/html,x"]) {
       expect(() => checkReviewSrc(bad)).toThrow(ReviewSrcError);
     }
-    for (const ok of ["http://localhost:3000/", "https://example.com/a", "artifacts/screens.html", "/workspace/a.html", "C:\\a\\b.html"]) {
+    for (const ok of ["http://localhost:3000/", "https://example.com/a", "artifacts/screens.html", "/workspace/a.html", "C:\\a\\b.html", "C:/a.html", "HTTP://X.test/", "HTTPS://x.test/a", "a:b/c.html" /* one letter = a drive, not a scheme */]) {
       expect(checkReviewSrc(ok)).toBe(ok);
     }
   });

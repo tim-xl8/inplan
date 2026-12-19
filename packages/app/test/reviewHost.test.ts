@@ -72,8 +72,7 @@ describe("review host", () => {
     const host = createReviewHost(start);
 
     const first = host.page("a.html", doc, windowUrl);
-    await Promise.resolve();
-    expect(start).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
     const second = host.page("b.html", doc, windowUrl);
     startup.resolve(old);
     expect(await first).toBeNull();
@@ -95,8 +94,7 @@ describe("review host", () => {
     const start = vi.fn(() => startup.promise);
     const host = createReviewHost(start);
     const answer = host.page(proxy.fallbackUrl, doc, windowUrl);
-    await Promise.resolve();
-    expect(start).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
     const closed = host.close(doc);
     const closedAgain = host.closeAll();
 
@@ -114,7 +112,7 @@ describe("review host", () => {
     const start = vi.fn((src: string) => src === "a.html" ? startup.promise : Promise.resolve(next));
     const host = createReviewHost(start);
     const first = host.page("a.html", doc, windowUrl);
-    await Promise.resolve();
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
     const queued = host.page("queued.html", doc, windowUrl);
     const closed = host.closeAll();
     const current = host.page("b.html", "/w/b.review.html", windowUrl);
@@ -132,9 +130,10 @@ describe("review host", () => {
 
   it("does not fall back to the original URL when a cancelled startup rejects", async () => {
     const startup = deferred<never>();
-    const host = createReviewHost(() => startup.promise);
+    const start = vi.fn(() => startup.promise);
+    const host = createReviewHost(start);
     const answer = host.page("https://site.test/", doc, windowUrl);
-    await Promise.resolve();
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
     const closed = host.closeAll();
     startup.reject(new Error("could not start"));
     await closed;
@@ -168,8 +167,7 @@ describe("review window lifecycle", () => {
     const win = Object.assign(new EventEmitter(), { webContents: new EventEmitter() });
     bindReviewWindowLifecycle(host, win);
     const answer = host.page("a.html", doc, windowUrl);
-    await Promise.resolve();
-    expect(start).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
 
     win.webContents.emit("did-navigate-in-page");
     win.webContents.emit("did-frame-navigate");
