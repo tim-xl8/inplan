@@ -3582,7 +3582,13 @@ export async function main(): Promise<void> {
   // Not the remote path: there the working copy's lifecycle belongs to runRemote's hydrate/re-sync,
   // and the agent edits between runs rather than during one.
   // A handoff never waits, so there is nothing for the live fill to watch.
-  await waitCycle(fsBackend(file), explicitCursor, confirmed, model, gate, handoff ? { handoff: true } : { liveFill: true });
+  await waitCycle(fsBackend(file), explicitCursor, confirmed, model, gate, localWaitOptions(handoff));
+}
+
+/** The waitCycle options for a local `open`/`wait`: a handoff never waits, so it has no live fill;
+ *  every blocking run keeps the live fill. Exported so the choice is pinned by a test. */
+export function localWaitOptions(handoff: boolean): { handoff: true } | { liveFill: true } {
+  return handoff ? { handoff: true } : { liveFill: true };
 }
 
 /** `--handoff` is for local documents only: a cloud doc's working copy is hydrated and re-synced

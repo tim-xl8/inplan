@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { scrubAgentEnv } from "../src/cli";
+import { localWaitOptions, scrubAgentEnv } from "../src/cli";
 import { agentTurnFrom, parseLog } from "@inplan/core";
 import { appendLog } from "@inplan/core/node";
 
@@ -78,6 +78,35 @@ describe("inplan --handoff", () => {
     const usage = run([]).stderr + run([]).stdout;
     expect(usage).toMatch(/inplan open .*\[--handoff\]/);
     expect(usage).toMatch(/inplan wait .*\[--handoff\]/);
+  });
+
+  it("open --handoff on an existing document keeps its content, logs the turn marker and exits", () => {
+    const doc = join(home, "existing.plan.md");
+    const body = "# Plan\n\nAlready here.\n\n<!--inplan\n[]\n-->\n";
+    writeFileSync(doc, body);
+    const r = run(["open", doc, "--handoff"]);
+    expect(r.status).toBe(0);
+    expect(r.stdout.trim().split("\n")).toHaveLength(1);
+    expect(JSON.parse(r.stdout.trim())).toMatchObject({ status: "handed_off", closed: false });
+    expect(readFileSync(doc, "utf8")).toBe(body);
+    expect(logTypes().at(-1)).toBe("agent_revised");
+  });
+
+  it("a blocking open/wait keeps the live fill; only a handoff drops it", () => {
+    expect(localWaitOptions(false)).toEqual({ liveFill: true });
+    expect(localWaitOptions(true)).toEqual({ handoff: true });
+  });
+
+  it("--handoff only applies to open and wait: signal ignores it and signals as usual", () => {
+    const doc = join(home, "sig.plan.md");
+    writeFileSync(doc, "# Plan\n\nBody.\n\n<!--inplan\n[]\n-->\n");
+    const r = run(["signal", doc, "--done", "--handoff"]);
+    expect(r.status).toBe(0);
+    expect(JSON.parse(r.stdout.trim())).toEqual({ status: "signaled" });
+    expect(r.stdout).not.toContain("handed_off");
+    const types = logTypes();
+    expect(types).toContain("agent_done_suggested");
+    expect(types).not.toContain("agent_revised"); // no turn marker: the agent's turn was not ended
   });
 
   it("refuses --handoff on a cloud document", () => {

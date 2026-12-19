@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { ParsedDocument } from "@inplan/core";
+import type { ParsedDocument, WebTarget } from "@inplan/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PageAdapter, PageError } from "../src/review/adapter";
 import { PAGE_LOAD_TIMEOUT_MS, ReviewView } from "../src/review/ReviewView";
@@ -17,18 +17,23 @@ const doc: ParsedDocument = { body: "<iframe>", comments: [] };
 
 function adapter(ready: Promise<void> = new Promise(() => {})) {
   const errors = new Set<(e: PageError) => void>();
+  const picks = new Set<(t: WebTarget) => void>();
   const a: PageAdapter = {
     setCommentMode: vi.fn(),
     setPins: vi.fn(),
     focus: vi.fn(),
-    onPick: () => () => {},
+    onPick: (cb) => (picks.add(cb), () => void picks.delete(cb)),
     onPinClick: () => () => {},
     onStates: () => () => {},
     onError: (cb) => (errors.add(cb), () => void errors.delete(cb)),
     ready,
     destroy: vi.fn(),
   };
-  return { a, fail: (message: string) => act(() => errors.forEach((cb) => cb({ code: "unreachable", message }))) };
+  return {
+    a,
+    fail: (message: string) => act(() => errors.forEach((cb) => cb({ code: "unreachable", message }))),
+    pick: () => act(() => picks.forEach((cb) => cb({ tag: "h1", selector: "#t", text: "Title", box: { x: 0, y: 0, w: 1, h: 1 }, vw: 1, vh: 1 }))),
+  };
 }
 
 const view = (a: PageAdapter, fallbackUrl: string | undefined = "http://site.test/page") =>
@@ -82,6 +87,26 @@ describe("page that fails to load through the proxy", () => {
     next.fail("new failure");
     await act(async () => complete());
     expect(screen.getByRole("alert").textContent).toContain("new failure");
+  });
+
+  it("explains when the page never becomes ready for commenting", async () => {
+    const { a } = adapter(Promise.reject(new Error("bridge refused")));
+    view(a);
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByRole("alert").textContent).toContain("Could not start commenting on this page.");
+    expect((screen.getByRole("button", { name: "Comment on element" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("turns commenting off when the page fails after it was ready, and ignores a late pick", async () => {
+    const { a, fail, pick } = adapter(Promise.resolve());
+    view(a);
+    await act(async () => { await Promise.resolve(); });
+    expect((screen.getByRole("button", { name: "Comment on element" }) as HTMLButtonElement).disabled).toBe(false);
+    fail("the page went away");
+    expect(screen.getByRole("alert").textContent).toContain("the page went away");
+    expect((screen.getByRole("button", { name: "Comment on element" }) as HTMLButtonElement).disabled).toBe(true);
+    pick();
+    expect(screen.queryByLabelText("Comment text")).toBeNull();
   });
 
   it("without a fallback address it only explains", () => {

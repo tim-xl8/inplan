@@ -98,10 +98,10 @@
   sheet.replaceSync(
     ':host{all:initial}' +
     '.layer{position:absolute;left:0;top:0;width:0;height:0;overflow:visible;z-index:2147483647}' +
-    '.outline{position:absolute;box-sizing:border-box;border:2px solid #2f6fed;background:rgba(47,111,237,.12);pointer-events:none}' +
+    '.outline{position:absolute;box-sizing:border-box;border:2px solid #1f5c4d;background:rgba(31,92,77,.12);pointer-events:none}' +
     '.outline[hidden]{display:none}' +
-    '.pin{position:absolute;box-sizing:border-box;width:20px;height:20px;padding:0;border:2px solid #fff;border-radius:50%;background:#2f6fed;color:#fff;font:600 11px/16px system-ui,sans-serif;text-align:center;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.4)}' +
-    '.pin.active{background:#e5484d}'
+    '.pin{position:absolute;box-sizing:border-box;width:20px;height:20px;padding:0;border:2px solid #fff;border-radius:50%;background:#1f5c4d;color:#fff;font:600 11px/16px system-ui,sans-serif;text-align:center;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.4)}' +
+    '.pin.active{background:#b45309}'
   );
   root.adoptedStyleSheets = [sheet];
   var layer = document.createElement('div');

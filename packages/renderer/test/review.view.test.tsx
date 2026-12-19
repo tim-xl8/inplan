@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
 import type { Comment, ParsedDocument, WebTarget } from "@inplan/core";
 import { isWebComment } from "@inplan/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -116,7 +117,7 @@ describe("ReviewView", () => {
     s.report({ "cmt-aaaaaa": "selector", "cmt-bbbbbb": "none" });
     expect(document.querySelector('[data-comment-id="cmt-bbbbbb"]')).toBeNull();
     expect(screen.getByText("Detached (1)")).toBeTruthy();
-    fireEvent.click(screen.getByLabelText(/Detached/));
+    fireEvent.click(screen.getByRole("button", { name: /^Detached/ }));
     const card = document.querySelector('[data-comment-id="cmt-bbbbbb"]') as HTMLElement;
     expect(card.className).toContain("dangling");
     expect(within(card).getByText("Detached")).toBeTruthy();
@@ -156,20 +157,112 @@ describe("ReviewView", () => {
     expect((s.onChange.mock.calls[0]![0] as ParsedDocument).comments.at(-1)).toMatchObject({ parentId: "cmt-aaaaaa", text: "on it" });
     fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
     expect((s.onChange.mock.calls[1]![0] as ParsedDocument).comments[0]!.resolved).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Delete comment 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete thread 1" }));
     expect(screen.getByText("Delete this thread and all its replies?")).toBeTruthy();
     expect(s.onChange).toHaveBeenCalledTimes(2);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(s.onChange).toHaveBeenCalledTimes(2);
-    fireEvent.click(screen.getByRole("button", { name: "Delete comment 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete thread 1" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete thread" }));
     expect((s.onChange.mock.calls[2]![0] as ParsedDocument).comments).toHaveLength(0);
+  });
+
+  it("sends a reply with Ctrl/Cmd+Enter only, not plain Enter or during IME composition", () => {
+    const s = setup([web("cmt-aaaaaa", "one")]);
+    const input = screen.getByLabelText("Reply to comment 1");
+    expect(input.getAttribute("placeholder")).toContain("Ctrl+Enter");
+    fireEvent.change(input, { target: { value: "on it" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true, isComposing: true });
+    expect(s.onChange).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter", metaKey: true });
+    expect((s.onChange.mock.calls[0]![0] as ParsedDocument).comments.at(-1)).toMatchObject({ parentId: "cmt-aaaaaa", text: "on it" });
+  });
+
+  it("does not add a whitespace draft, or one confirmed during IME composition", () => {
+    const s = setup();
+    s.pick();
+    const input = screen.getByLabelText("Comment text");
+    fireEvent.change(input, { target: { value: "   " } });
+    expect((screen.getByRole("button", { name: "Add comment" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+    fireEvent.change(input, { target: { value: "한글" } });
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true, isComposing: true });
+    expect(s.onChange).not.toHaveBeenCalled();
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Comment text").value).toBe("한글");
+  });
+
+  it("keeps a draft visible but locked while the agent has the turn, and ignores picks then", () => {
+    const s = setup();
+    s.pick();
+    fireEvent.change(screen.getByLabelText("Comment text"), { target: { value: "half written" } });
+    s.rerender(<ReviewView doc={doc()} author="Me <m@x.y>" pageUrl="http://localhost:6181/?t=x" onChange={s.onChange} createAdapter={() => s.a} readOnly />);
+    const input = screen.getByLabelText<HTMLTextAreaElement>("Comment text");
+    expect(input.value).toBe("half written");
+    expect(input.readOnly).toBe(true);
+    expect(screen.getByText(/Your draft is kept/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Add comment" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+    s.pick({ ...target, text: "Other" });
+    expect(screen.getByText(/New comment on/).textContent).toContain("Pay now");
+    expect(s.onChange).not.toHaveBeenCalled();
+    s.rerender(<ReviewView doc={doc()} author="Me <m@x.y>" pageUrl="http://localhost:6181/?t=x" onChange={s.onChange} createAdapter={() => s.a} />);
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Comment text").readOnly).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
+    expect((s.onChange.mock.calls[0]![0] as ParsedDocument).comments[0]).toMatchObject({ text: "half written" });
+  });
+
+  it("moves a typed draft to a newly picked element instead of dropping the text", () => {
+    const s = setup();
+    s.pick();
+    fireEvent.change(screen.getByLabelText("Comment text"), { target: { value: "keep me" } });
+    s.pick({ ...target, text: "Cancel order" });
+    expect(screen.getByText(/New comment on/).textContent).toContain("Cancel order");
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Comment text").value).toBe("keep me");
+  });
+
+  it("cancels a delete with Escape without changing anything, and names the button by its visible text", () => {
+    const s = setup([web("cmt-aaaaaa", "one")]);
+    const del = screen.getByRole("button", { name: "Delete thread 1" });
+    expect(del.textContent).toBe("Delete");
+    fireEvent.click(del);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Cancel" }), { key: "Escape" });
+    expect(screen.queryByText("Delete this thread and all its replies?")).toBeNull();
+    expect(document.activeElement).toBe(del);
+    expect(s.onChange).not.toHaveBeenCalled();
+  });
+
+  it("moves focus to the next card after a delete, and to the rail when none is left", () => {
+    const fa = fakeAdapter();
+    function Harness() {
+      const [d, setD] = useState(doc([web("cmt-aaaaaa", "one"), web("cmt-bbbbbb", "two")]));
+      return <ReviewView doc={d} author="Me <m@x.y>" pageUrl="http://localhost:6181/?t=x" onChange={setD} createAdapter={() => fa.a} />;
+    }
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Delete thread 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete thread" }));
+    expect(document.activeElement?.closest("[data-comment-id]")?.getAttribute("data-comment-id")).toBe("cmt-bbbbbb");
+    fireEvent.click(screen.getByRole("button", { name: "Delete thread 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete thread" }));
+    expect(document.activeElement).toBe(screen.getByRole("complementary", { name: "Comments" }));
+  });
+
+  it("counts on each filter toggle what turning it on would show", () => {
+    const s = setup([web("cmt-aaaaaa", "gone and done", { resolved: true })]);
+    s.report({ "cmt-aaaaaa": "none" });
+    expect(screen.getByRole("button", { name: "Detached (0)" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Resolved (0)" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Resolved/ }));
+    expect(screen.getByRole("button", { name: "Detached (1)" }).getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: /^Detached/ }));
+    expect(screen.getByRole("button", { name: "Resolved (1)" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText(/gone and done/)).toBeTruthy();
   });
 
   it("explains when existing comments are hidden by filters", () => {
     setup([web("cmt-aaaaaa", "done", { resolved: true })]);
     expect(screen.getByText("No comments match these filters. 1 hidden.")).toBeTruthy();
-    fireEvent.click(screen.getByLabelText(/Resolved/));
+    fireEvent.click(screen.getByRole("button", { name: /^Resolved/ }));
     expect(screen.getByText(/done/)).toBeTruthy();
   });
 
