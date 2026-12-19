@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parse, readReviewSrc } from "@inplan/core";
+import { parse, readReviewSrc, serialize } from "@inplan/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { addComment, AddCommentError } from "../src/commentAdd";
 import { buildReviewDoc, ReviewDocError } from "../src/reviewDoc";
@@ -92,6 +92,16 @@ describe("inplan review (built CLI)", () => {
     expect(readFileSync(file, "utf8")).toBe(original);
   });
 
+  it("refuses to re-point an existing review to an unsafe source, leaving the file as it was", () => {
+    const file = join(home, "screens.review.html");
+    expect(run("review", file, "--src", src).status).toBe(0);
+    const original = readFileSync(file, "utf8");
+    const r = run("review", file, "--src", "data:text/html,x");
+    expect(r.status).toBe(64);
+    expect(r.stdout).toBe("");
+    expect(readFileSync(file, "utf8")).toBe(original);
+  });
+
   it("rejects malformed --web-target JSON without changing the review", () => {
     const file = join(home, "screens.review.html");
     const original = buildReviewDoc(file, null, { src }).text;
@@ -127,6 +137,26 @@ describe("buildReviewDoc", () => {
     expect(() => buildReviewDoc("/w/plan.md", null, { src: "a.html" })).toThrow(ReviewDocError);
     expect(() => buildReviewDoc(FILE, "# a plan\n", { src: "a.html" })).toThrow(/not a review document/);
     expect(() => buildReviewDoc(FILE, null, { src: "javascript:alert(1)" })).toThrow(ReviewDocError);
+  });
+
+  it("refuses to re-point an existing document to an unsafe source", () => {
+    const existing = buildReviewDoc(FILE, null, { src: "http://localhost:8000/a.html" }).text;
+    const before = existing;
+    for (const src of ["data:text/html,x", "javascript:alert(1)", "//evil.test/x"]) {
+      expect(() => buildReviewDoc(FILE, existing, { src })).toThrow(ReviewDocError);
+    }
+    expect(existing).toBe(before);
+  });
+
+  it("refuses to re-point a document that already has a structural problem", () => {
+    const first = buildReviewDoc(FILE, null, { src: "a.html" }).text;
+    const { text: withComment } = addComment(first, { text: "Bigger", author: "Me <m@x.y>", webTarget: target });
+    const parsed = parse(withComment);
+    // A reply whose parent is missing: the kind of damage a hand edit leaves behind.
+    const broken = serialize({ ...parsed, comments: [{ ...parsed.comments[0]!, parentId: "cmt-zzzzzz" }] });
+    const before = broken;
+    expect(() => buildReviewDoc(FILE, broken, { src: "b.html" })).toThrow(/structural problem/);
+    expect(broken).toBe(before);
   });
 });
 

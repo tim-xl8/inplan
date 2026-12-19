@@ -78,7 +78,7 @@ describe("ReviewGate", () => {
 
     act(() => s.agent.externalChange(reviewText([{ ...comment, resolved: true }, { id: "cmt-bbbbbb", parentId: "cmt-aaaaaa", text: "Fixed", author: "Agent <a@b.c>", date: "2026-12-02T00:00:00Z", resolved: false, may_resolve: true }])));
     await waitFor(() => expect(screen.queryByText("Agent is thinking…")).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: /^Resolved/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Show resolved/ }));
     expect(screen.getByText("Fixed")).toBeTruthy();
   });
 
