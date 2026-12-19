@@ -10,6 +10,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { forwardRef, useImperativeHandle } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { storeTwoPaneLayout } from "./twoPaneLayout";
 import { createMemoryCommentStore } from "../src/commentStore";
 import { createMemoryApi, type MemoryAgent } from "../src/memoryApi";
 
@@ -93,6 +94,7 @@ let agent: MemoryAgent;
 
 beforeEach(() => {
   localStorage.clear();
+  storeTwoPaneLayout(); // these tests use the docked Comments rail
   document.body.innerHTML = '<div id="root"></div>';
   const session = createMemoryApi({ content: DOC });
   (window as unknown as { api: unknown }).api = session.api;

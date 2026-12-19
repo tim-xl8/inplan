@@ -8,9 +8,12 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { forwardRef, useImperativeHandle } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
+import { storeTwoPaneLayout } from "./twoPaneLayout";
 import { createMemoryApi } from "../src/memoryApi";
 import type { DocPayload } from "../src/api";
+
+beforeEach(storeTwoPaneLayout); // these tests use the docked Comments rail
 
 let typeIntoSource: ((text: string) => void) | null = null;
 vi.mock("../src/SourceEditor", () => ({

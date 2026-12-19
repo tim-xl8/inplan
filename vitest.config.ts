@@ -13,7 +13,6 @@ export default defineConfig({
   test: {
     // Component tests are .test.tsx and opt into a DOM per-file (`// @vitest-environment happy-dom`).
     include: ["packages/*/test/**/*.test.{ts,tsx}"],
-    setupFiles: ["./packages/renderer/test/setup.layout.ts"],
     coverage: {
       provider: "v8",
       include: ["packages/*/src/**/*.{ts,tsx}"],

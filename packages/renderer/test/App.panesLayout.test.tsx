@@ -41,19 +41,15 @@ const paneBtn = (n: 1 | 2 | 3) => screen.getByRole("button", { name: `${n} pane$
 
 describe("App panes / tabs / zoom (memory-backed)", () => {
   it("first run (nothing stored) opens preview only, with no Comments rail or tabs", async () => {
-    (globalThis as { __realDefaultLayout?: boolean }).__realDefaultLayout = true;
-    try {
-      const { App } = await import("../src/App");
-      render(<App />);
-      await waitFor(() => expect(document.body.textContent).toContain("Body text here."));
-      expect(screen.queryByText(/No comments\./)).toBeNull();
-      expect(screen.queryByRole("button", { name: "Source" })).toBeNull();
-    } finally {
-      delete (globalThis as { __realDefaultLayout?: boolean }).__realDefaultLayout;
-    }
+    const { App } = await import("../src/App");
+    render(<App />);
+    await waitFor(() => expect(document.body.textContent).toContain("Body text here."));
+    expect(screen.queryByText(/No comments\./)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Source" })).toBeNull();
   });
 
   it("2 panes (stored): preview + the Comments rail", async () => {
+    localStorage.setItem("ap-layout", JSON.stringify({ panes: 2 }));
     const { App } = await import("../src/App");
     render(<App />);
     await waitFor(() => expect(document.body.textContent).toContain("Body text here."));
@@ -143,6 +139,7 @@ describe("App panes / tabs / zoom (memory-backed)", () => {
   });
 
   it("right-pane tab switches Comments -> Source in 2-pane mode", async () => {
+    localStorage.setItem("ap-layout", JSON.stringify({ panes: 2 }));
     const { App } = await import("../src/App");
     render(<App />);
     await waitFor(() => expect(document.body.textContent).toContain("Body text here."));
