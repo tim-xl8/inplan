@@ -2,7 +2,7 @@
 
 import type { Comment, ParsedDocument, WebTarget } from "@inplan/core";
 import { describe, expect, it } from "vitest";
-import { agentSuggestsResolve, counts, pagePins, visibleThreads, webThreads } from "../src/review/pins";
+import { agentSuggestsResolve, filterCounts, pagePins, visibleThreads, webThreads } from "../src/review/pins";
 
 const target = (selector: string): WebTarget => ({ tag: "p", selector, text: selector, box: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 });
 const base = { author: "Me <m@x.y>", resolved: false };
@@ -33,7 +33,7 @@ describe("webThreads", () => {
   });
 });
 
-describe("visibleThreads and counts", () => {
+describe("visibleThreads and filterCounts", () => {
   const all = webThreads(doc([a, b, c]), { "cmt-aaaaaa": "selector", "cmt-bbbbbb": "none", "cmt-cccccc": "selector" });
 
   it("hides dangling and resolved threads by default", () => {
@@ -48,11 +48,15 @@ describe("visibleThreads and counts", () => {
   it("does not call a comment dangling before the page has reported on it", () => {
     const loading = webThreads(doc([a, b]));
     expect(visibleThreads(loading, { showDangling: false, showResolved: false })).toHaveLength(2);
-    expect(counts(loading).dangling).toBe(0);
+    expect(filterCounts(loading, { showDangling: false, showResolved: false }).detached).toBe(0);
   });
 
-  it("counts open, dangling and resolved", () => {
-    expect(counts(all)).toEqual({ open: 1, dangling: 1, resolved: 1 });
+  it("counts on each toggle what turning it on would add under the other toggle", () => {
+    const resolvedDetached = webThreads(doc([{ ...b, resolved: true }]), { "cmt-bbbbbb": "none" });
+    expect(filterCounts(all, { showDangling: false, showResolved: false })).toEqual({ detached: 1, resolved: 1 });
+    expect(filterCounts(resolvedDetached, { showDangling: false, showResolved: false })).toEqual({ detached: 0, resolved: 0 });
+    expect(filterCounts(resolvedDetached, { showDangling: false, showResolved: true })).toEqual({ detached: 1, resolved: 0 });
+    expect(filterCounts(resolvedDetached, { showDangling: true, showResolved: false })).toEqual({ detached: 0, resolved: 1 });
   });
 });
 

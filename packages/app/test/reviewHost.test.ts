@@ -39,6 +39,19 @@ describe("hostOriginOf", () => {
 });
 
 describe("review host", () => {
+  it("still replaces a document's proxy when stopping the old one fails, and logs why", async () => {
+    const { start, made } = fake();
+    const log = vi.fn();
+    const host = createReviewHost(start, log);
+    await host.page("a.html", doc, windowUrl);
+    made[0]!.close.mockRejectedValue(new Error("EPIPE"));
+    const next = await host.page("b.html", doc, windowUrl);
+    expect(next).toMatchObject({ url: made[1]!.url });
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("could not stop the proxy"));
+    expect(host.size).toBe(1);
+    await host.closeAll();
+  });
+
   it("starts a proxy for the document and answers with its address, origin and the plain fallback", async () => {
     const { start, made } = fake();
     const host = createReviewHost(start);

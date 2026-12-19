@@ -60,10 +60,11 @@ export function pagePins(all: WebThread[], activeId: string | null): PagePin[] {
 
 export const agentSuggestsResolve = (t: WebThread): boolean => suggestsResolve(t.thread);
 
-export function counts(all: WebThread[]): { open: number; dangling: number; resolved: number } {
+/** What each filter toggle would add if turned on, given the other toggle's current state, so the
+ *  count on the toggle matches what appears. */
+export function filterCounts(all: WebThread[], f: Filter): { detached: number; resolved: number } {
   return {
-    open: all.filter((t) => !t.thread.root.resolved && !isDangling(t)).length,
-    dangling: all.filter((t) => isDangling(t) && !t.thread.root.resolved).length,
-    resolved: all.filter((t) => t.thread.root.resolved).length,
+    detached: all.filter((t) => isDangling(t) && (f.showResolved || !t.thread.root.resolved)).length,
+    resolved: all.filter((t) => t.thread.root.resolved && (f.showDangling || !isDangling(t))).length,
   };
 }

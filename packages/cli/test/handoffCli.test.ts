@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { localWaitOptions, scrubAgentEnv } from "../src/cli";
 import { agentTurnFrom, parseLog } from "@inplan/core";
-import { appendLog } from "@inplan/core/node";
+import { appendLog, docPaths, writeStatus } from "@inplan/core/node";
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "cli.js");
 // An "editor" that exits at once: a host that shows the document itself has no window to keep alive.
@@ -107,6 +107,28 @@ describe("inplan --handoff", () => {
     const types = logTypes();
     expect(types).toContain("agent_done_suggested");
     expect(types).not.toContain("agent_revised"); // no turn marker: the agent's turn was not ended
+  });
+
+  it("refuses --handoff on a local file that was promoted to the cloud", () => {
+    const doc = join(home, "promoted.plan.md");
+    writeFileSync(doc, "# Plan\n\nBody.\n\n<!--inplan\n[]\n-->\n");
+    // Promote it the way `inplan promote` records it; routeFor only reads status.json.
+    const prev = process.env.INPLAN_SIDECAR_DIR;
+    process.env.INPLAN_SIDECAR_DIR = env.INPLAN_SIDECAR_DIR;
+    let p: ReturnType<typeof docPaths>;
+    try {
+      p = docPaths(doc);
+      writeStatus(p.statusPath, { location: "cloud", cloudDocId: "doc-123", originalPath: doc });
+    } finally {
+      if (prev === undefined) delete process.env.INPLAN_SIDECAR_DIR;
+      else process.env.INPLAN_SIDECAR_DIR = prev;
+    }
+    const r = run(["wait", doc, "--handoff"]);
+    expect(r.status).toBe(64);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toContain("--handoff works on local documents only");
+    const log = existsSync(p.logPath) ? parseLog(readFileSync(p.logPath, "utf8")).map((e) => e.type) : [];
+    expect(log).not.toContain("agent_revised");
   });
 
   it("refuses --handoff on a cloud document", () => {

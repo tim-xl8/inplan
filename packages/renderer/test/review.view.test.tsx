@@ -163,7 +163,7 @@ describe("ReviewView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(s.onChange).toHaveBeenCalledTimes(2);
     fireEvent.click(screen.getByRole("button", { name: "Delete thread 1" }));
-    fireEvent.click(screen.getByRole("button", { name: "Delete thread" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, delete thread" }));
     expect((s.onChange.mock.calls[2]![0] as ParsedDocument).comments).toHaveLength(0);
   });
 
@@ -224,7 +224,7 @@ describe("ReviewView", () => {
   it("cancels a delete with Escape without changing anything, and names the button by its visible text", () => {
     const s = setup([web("cmt-aaaaaa", "one")]);
     const del = screen.getByRole("button", { name: "Delete thread 1" });
-    expect(del.textContent).toBe("Delete");
+    expect(del.textContent).toBe("Delete thread");
     fireEvent.click(del);
     fireEvent.keyDown(screen.getByRole("button", { name: "Cancel" }), { key: "Escape" });
     expect(screen.queryByText("Delete this thread and all its replies?")).toBeNull();
@@ -240,11 +240,50 @@ describe("ReviewView", () => {
     }
     render(<Harness />);
     fireEvent.click(screen.getByRole("button", { name: "Delete thread 1" }));
-    fireEvent.click(screen.getByRole("button", { name: "Delete thread" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, delete thread" }));
     expect(document.activeElement?.closest("[data-comment-id]")?.getAttribute("data-comment-id")).toBe("cmt-bbbbbb");
     fireEvent.click(screen.getByRole("button", { name: "Delete thread 1" }));
-    fireEvent.click(screen.getByRole("button", { name: "Delete thread" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, delete thread" }));
     expect(document.activeElement).toBe(screen.getByRole("complementary", { name: "Comments" }));
+  });
+
+  it("drops the pending focus move when the host does not apply a delete", () => {
+    const fa = fakeAdapter();
+    let setD!: (d: ParsedDocument) => void;
+    function Harness() {
+      const [d, set] = useState(doc([web("cmt-aaaaaa", "one"), web("cmt-bbbbbb", "two")]));
+      setD = set;
+      return <ReviewView doc={d} author="Me <m@x.y>" pageUrl="http://localhost:6181/?t=x" onChange={() => {}} createAdapter={() => fa.a} />;
+    }
+    render(<Harness />);
+    const reply = screen.getByLabelText("Reply to comment 2");
+    fireEvent.click(screen.getByRole("button", { name: "Delete thread 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, delete thread" })); // ignored by the host
+    reply.focus();
+    act(() => setD(doc([web("cmt-aaaaaa", "one, edited by the agent"), web("cmt-bbbbbb", "two")])));
+    expect(document.activeElement).toBe(reply);
+  });
+
+  it("drops an open delete confirmation when the agent takes the turn, so it does not come back", () => {
+    const s = setup([web("cmt-aaaaaa", "one")]);
+    fireEvent.click(screen.getByRole("button", { name: "Delete thread 1" }));
+    expect(screen.getByText("Delete this thread and all its replies?")).toBeTruthy();
+    const view = (readOnly: boolean) => <ReviewView doc={doc([web("cmt-aaaaaa", "one")])} author="Me <m@x.y>" pageUrl="http://localhost:6181/?t=x" onChange={s.onChange} createAdapter={() => s.a} readOnly={readOnly} />;
+    s.rerender(view(true));
+    s.rerender(view(false));
+    expect(screen.queryByText("Delete this thread and all its replies?")).toBeNull();
+    expect(screen.getByRole("button", { name: "Delete thread 1" }).getAttribute("aria-expanded")).toBe("false");
+    expect(s.onChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps a thread with an open delete confirmation listed when a filter would now hide it", () => {
+    const s = setup([web("cmt-aaaaaa", "one")]);
+    fireEvent.click(screen.getByRole("button", { name: "Delete thread 1" }));
+    s.report({ "cmt-aaaaaa": "none" }); // its element went missing while Show detached is off
+    expect(screen.getByText("Delete this thread and all its replies?")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(document.querySelector('[data-comment-id="cmt-aaaaaa"]')).toBeNull(); // now the filter applies
+    expect(s.onChange).not.toHaveBeenCalled();
   });
 
   it("counts on each filter toggle what turning it on would show", () => {

@@ -38,6 +38,8 @@ describe("web targets", () => {
     expect(codes([{ ...web, target: { tag: "b" } as unknown as WebTarget }])).toContain("bad_target");
     expect(codes([web, { ...base, id: "cmt-bbbbbb", parentId: "cmt-aaaaaa", text: "r", target }])).toContain("bad_target");
     expect(codes([{ ...base, id: "cmt-cccccc", text: "s", target }], "[x](#cmt-cccccc)")).toContain("bad_target");
+    // A reply is refused on its own: anchor "doc" does not make a reply's target acceptable.
+    expect(codes([web, { ...base, id: "cmt-dddddd", parentId: "cmt-aaaaaa", anchor: "doc", text: "r", target }])).toContain("bad_target");
   });
 });
 

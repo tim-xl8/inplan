@@ -9,6 +9,7 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { forwardRef, useImperativeHandle } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { storeTwoPaneLayout } from "./twoPaneLayout";
 import { createMemoryApi } from "../src/memoryApi";
 import { INSTANT_TEST_MODE } from "./testModes";
 
@@ -31,6 +32,7 @@ let unsubscribed = 0;
 
 async function mountApp(withDurable = true, instant = true) {
   localStorage.clear();
+  storeTwoPaneLayout(); // these tests use the docked Comments rail
   document.body.innerHTML = '<div id="root"></div>';
   const session = createMemoryApi({ content: DOC });
   session.api.extraModes = [INSTANT_TEST_MODE];

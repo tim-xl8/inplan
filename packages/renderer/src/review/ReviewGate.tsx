@@ -27,7 +27,7 @@ export function ReviewGate({ children }: { children: ReactNode }): JSX.Element {
     <div className="ap-app ap-review-window">
       <div className="ap-review-empty" role="alert">
         <p>Could not open this document. Try loading it again.</p>
-        <button type="button" className="ap-iconbtn ap-review-button" onClick={() => { setPhase({ kind: "checking" }); retry((n) => n + 1); }}>Retry</button>
+        <button type="button" className="ap-textbtn" onClick={() => { setPhase({ kind: "checking" }); retry((n) => n + 1); }}>Retry</button>
       </div>
     </div>
   );

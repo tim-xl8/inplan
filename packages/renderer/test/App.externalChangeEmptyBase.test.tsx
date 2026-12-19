@@ -10,6 +10,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { forwardRef, useImperativeHandle } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { storeTwoPaneLayout } from "./twoPaneLayout";
 import type { SaveOptions } from "../src/api";
 import { createMemoryApi, type MemoryAgent } from "../src/memoryApi";
 
@@ -60,6 +61,7 @@ function session(content: string) {
 
 beforeEach(() => {
   localStorage.clear();
+  storeTwoPaneLayout(); // these tests use the docked Comments rail
   document.body.innerHTML = '<div id="root"></div>';
   session(EMPTY);
 });

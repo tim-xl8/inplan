@@ -10,6 +10,7 @@
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { forwardRef, useImperativeHandle } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { storeTwoPaneLayout } from "./twoPaneLayout";
 import { parse } from "@inplan/core";
 import { createMemoryCommentStore } from "../src/commentStore";
 import { createMemoryApi } from "../src/memoryApi";
@@ -33,6 +34,7 @@ let host: ReturnType<typeof createMemoryApi>;
 
 beforeEach(() => {
   localStorage.clear();
+  storeTwoPaneLayout(); // these tests use the docked Comments rail
   document.body.innerHTML = '<div id="root"></div>';
   const session = (host = createMemoryApi({ content: DOC }));
   const api = session.api as unknown as { onExternalChange: (cb: (p: Payload) => void) => () => void };
