@@ -16,6 +16,10 @@
   --accent-soft: #e9f0ec;  /* pine tint */
   --danger: #a3331f;
   --amber: #9a5f23;
+  --amber-soft: #f6ecdd;   /* amber tint (notices, take back control) */
+  --amber-line: #d9a441;
+  --amber-press: #efdcb8;
+  --amber-ink: #7a4b00;    /* text on the amber tint: 6.3:1 (5.5:1 pressed) */
   /* Comment highlight + click-flash (override in a theme). The flash animations below
      fade --anchor-flash → --anchor (anchored) and --doc-flash → transparent (doc-level). */
   --anchor: #f6eccb;       /* anchored-comment highlight */
@@ -219,9 +223,9 @@ body {
 
 /* banner */
 .ap-banner { background: var(--accent-soft); border-bottom: 1px solid var(--line); padding: 9px 14px; display: flex; gap: 10px; align-items: center; }
-.ap-banner-reload { background: #f6ecdd; }
+.ap-banner-reload { background: var(--amber-soft); }
 /* Archived/read-only doc notice — muted amber, no action (view + download only). */
-.ap-banner--readonly { background: #f6ecdd; color: var(--amber); font-size: 13px; }
+.ap-banner--readonly { background: var(--amber-soft); color: var(--amber); font-size: 13px; }
 
 /* main layout */
 .ap-main { flex: 1; display: flex; min-height: 0; position: relative; }
@@ -592,13 +596,15 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outlin
 .ap-agentmsg-text .ap-md-strong { font-weight: 600; color: var(--fg); }
 .ap-agentmsg-text .ap-md-code { font-family: inherit; background: var(--accent-soft); border-radius: 4px; padding: 0 3px; }
 /* "Agent is thinking …" indicator: fixed-width dots so the animation never
-   shifts neighbouring content. The take-back button is always shown, so keyboard and touch users can
-   reach it: after a reload mid-turn it is the only way out of a stuck lock. */
+   shifts neighbouring content. The take-back button stays quiet until the indicator is hovered or
+   focused (opacity, not display:none, so Tab reaches it and a tap on the indicator reveals it). The
+   review view, whose lock bar has room for it, always shows it. */
 .ap-thinking { display: inline-flex; align-items: baseline; gap: 8px; cursor: default; }
 .ap-dots { display: inline-block; width: 2.5em; text-align: left; }
-.ap-takeback { display: inline-block; min-height: 24px; font-size: 12px; padding: 1px 8px; border: 1px solid #d9a441; background: #f6ecdd; color: #7a4b00; border-radius: 5px; cursor: pointer; }
+.ap-takeback { display: inline-block; min-height: 24px; font-size: 12px; padding: 1px 8px; border: 1px solid var(--amber-line); background: var(--amber-soft); color: var(--amber-ink); border-radius: 5px; cursor: pointer; opacity: 0; transition: opacity 0.12s ease; }
+.ap-thinking:hover .ap-takeback, .ap-thinking:focus-within .ap-takeback, .ap-review-thinking .ap-takeback { opacity: 1; }
 .ap-takeback:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.ap-takeback:hover { background: #efdcb8; }
+.ap-takeback:hover { background: var(--amber-press); }
 
 /* Review documents: the reviewed page beside a rail of comments pinned to its elements. */
 .ap-review-window {

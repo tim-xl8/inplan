@@ -109,6 +109,16 @@ describe("page that fails to load through the proxy", () => {
     expect(screen.queryByLabelText("Comment text")).toBeNull();
   });
 
+  it("tells a draft open when the page fails that the comment can still be added", async () => {
+    const { a, fail, pick } = adapter(Promise.resolve());
+    view(a);
+    await act(async () => { await Promise.resolve(); });
+    pick();
+    fail("the page went away");
+    expect(screen.getByLabelText("Comment text")).toBeTruthy();
+    expect(screen.getByText(/The page is not loading right now/)).toBeTruthy();
+  });
+
   it("without a fallback address it only explains", () => {
     const { a, fail } = adapter();
     view(a, "");

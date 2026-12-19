@@ -92,6 +92,16 @@ describe("inplan review (built CLI)", () => {
     expect(readFileSync(file, "utf8")).toBe(original);
   });
 
+  it("creates a review over an existing blank file, passing --title through", () => {
+    const file = join(home, "blank.review.html");
+    writeFileSync(file, "  \n");
+    const r = run("review", file, "--src", src, "--title", "T");
+    expect(r.status, r.stderr).toBe(0);
+    expect(JSON.parse(r.stdout)).toMatchObject({ status: "created" });
+    expect(readFileSync(file, "utf8")).toContain("<title>T</title>");
+    expect(readReviewSrc(parse(readFileSync(file, "utf8")).body)).toBe(src);
+  });
+
   it("refuses to re-point an existing review to an unsafe source, leaving the file as it was", () => {
     const file = join(home, "screens.review.html");
     expect(run("review", file, "--src", src).status).toBe(0);

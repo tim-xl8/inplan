@@ -9,7 +9,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX 
 import type { ParsedDocument, WebTarget } from "@inplan/core";
 import { addReply, addWebComment, deleteComment, setResolved } from "../docOps";
 import { createRadioWrightAdapter, type PageAdapter } from "./adapter";
-import { agentSuggestsResolve, isDangling, pagePins, visibleThreads, webThreads, type FoundBy, type WebThread } from "./pins";
+import { agentSuggestsResolve, filterCounts, isDangling, pagePins, visibleThreads, webThreads, type FoundBy, type WebThread } from "./pins";
 
 export interface ReviewViewProps {
   doc: ParsedDocument;
@@ -118,7 +118,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
     // createAdapter is an injection seam, not a dependency of the iframe lifecycle.
   }, [pageUrl, viewerOrigin, viewOnly, reload]);
 
-  useEffect(() => { if (readOnly) setMode(false); }, [readOnly]);
+  useEffect(() => { if (readOnly) { setMode(false); setConfirmingId(null); } }, [readOnly]);
   useEffect(() => {
     if (!mode) return;
     const cancel = (e: KeyboardEvent) => {
@@ -131,10 +131,15 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
   }, [mode]);
 
   const all = useMemo(() => webThreads(doc, found), [doc, found]);
-  const shown = visibleThreads(all, { showDangling, showResolved });
+  // A thread whose delete confirmation is open stays listed even if a filter would now hide it (its
+  // element just went missing, say), so a destructive prompt never vanishes without an answer.
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const filtered = visibleThreads(all, { showDangling, showResolved });
+  const shown = confirmingId && !filtered.some((t) => t.thread.root.id === confirmingId)
+    ? all.filter((t) => filtered.includes(t) || t.thread.root.id === confirmingId)
+    : filtered;
   // Each toggle's count is what turning it on would add under the other filter, so the number matches what appears.
-  const detachedShown = all.filter((t) => isDangling(t) && (showResolved || !t.thread.root.resolved)).length;
-  const resolvedShown = all.filter((t) => t.thread.root.resolved && (showDangling || !isDangling(t))).length;
+  const { detached: detachedShown, resolved: resolvedShown } = filterCounts(all, { showDangling, showResolved });
   const railRef = useRef<HTMLElement>(null);
   // After a delete, focus moves to the next card (or the rail when none is left) instead of dropping to <body>.
   // `deleted` is the thread being removed: if the next document still has it, the host did not apply
@@ -237,6 +242,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
             <div className="ap-review-card ap-review-draft">
               <div className="ap-review-target" title={fullLabel(draft.target)}>New comment on {label(draft.target)}</div>
               {readOnly && <p className="ap-review-hint" role="status">Your draft is kept. You can add it when the turn is back with you.</p>}
+              {!readOnly && failure && <p className="ap-review-hint" role="status">The page is not loading right now. You can still add this comment; it stays on the element you picked.</p>}
               <textarea
                 autoFocus
                 readOnly={readOnly}
@@ -274,6 +280,8 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
               t={t}
               active={t.thread.root.id === activeId}
               readOnly={readOnly}
+              confirmDelete={confirmingId === t.thread.root.id}
+              onConfirmDelete={(open) => setConfirmingId(open ? t.thread.root.id : null)}
               onSelect={() => {
                 setActiveId(t.thread.root.id);
                 adapter?.focus(t.thread.root.id);
@@ -282,6 +290,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
               onResolved={(v) => onChange(setResolved(docRef.current, t.thread.root.id, v))}
               onDelete={() => {
                 const i = shown.findIndex((x) => x.thread.root.id === t.thread.root.id);
+                setConfirmingId(null);
                 focusAfterDelete.current = { deleted: t.thread.root.id, next: (shown[i + 1] ?? shown[i - 1])?.thread.root.id ?? null };
                 onChange(deleteComment(docRef.current, t.thread.root.id));
               }}
@@ -297,6 +306,8 @@ function ThreadCard(p: {
   t: WebThread;
   active: boolean;
   readOnly?: boolean;
+  confirmDelete: boolean;
+  onConfirmDelete(open: boolean): void;
   onSelect(): void;
   onReply(text: string): void;
   onResolved(v: boolean): void;
@@ -305,10 +316,9 @@ function ThreadCard(p: {
   const { t } = p;
   const root = t.thread.root;
   const [reply, setReply] = useState("");
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const { confirmDelete } = p;
   const deleteButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => { if (p.readOnly) setConfirmDelete(false); }, [p.readOnly]);
-  const cancelDelete = () => { setConfirmDelete(false); deleteButton.current?.focus(); };
+  const cancelDelete = () => { p.onConfirmDelete(false); deleteButton.current?.focus(); };
   const submitReply = () => {
     const text = reply.trim();
     if (!text || p.readOnly) return;
@@ -353,14 +363,14 @@ function ThreadCard(p: {
               {root.resolved ? "Reopen" : "Resolve"}
             </button>
             <button className="ap-textbtn ap-review-delete" type="button" ref={deleteButton}
-              onClick={() => setConfirmDelete(true)} aria-label={`Delete thread ${t.n}`} aria-expanded={confirmDelete}>Delete</button>
+              onClick={() => p.onConfirmDelete(true)} aria-label={`Delete thread ${t.n}`} aria-expanded={confirmDelete}>Delete thread</button>
           </div>
           {confirmDelete && (
             <div className="ap-review-confirm" onKeyDown={(e) => { if (e.key === "Escape") cancelDelete(); }}>
               <p>Delete this thread and all its replies?</p>
               <div className="ap-review-actions">
                 <button className="ap-textbtn" type="button" autoFocus onClick={cancelDelete}>Cancel</button>
-                <button className="ap-textbtn ap-review-delete" type="button" onClick={p.onDelete}>Delete thread</button>
+                <button className="ap-textbtn ap-review-delete" type="button" onClick={p.onDelete}>Yes, delete thread</button>
               </div>
             </div>
           )}
