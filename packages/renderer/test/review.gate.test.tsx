@@ -45,6 +45,18 @@ describe("ReviewGate", () => {
     await waitFor(() => expect(document.querySelector("iframe")?.getAttribute("src")).toBe("http://localhost:8000/a.html")); // framed as is, view only
   });
 
+  it("retries a failed document load without opening the Markdown editor", async () => {
+    open(reviewText(), "/w/a.review.html", (api) => {
+      const load = api.load;
+      api.load = vi.fn(load).mockRejectedValueOnce(new Error("offline"));
+    });
+    expect(screen.getByRole("status").textContent).toContain("Opening document");
+    expect((await screen.findByRole("alert")).textContent).toContain("Could not open this document");
+    expect(screen.queryByText("markdown editor")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByText(/Balance/);
+  });
+
   it("leaves every other document to the Markdown editor", async () => {
     open("# A plan\n", "/w/plan.md");
     await waitFor(() => expect(screen.getByText("markdown editor")).toBeTruthy());

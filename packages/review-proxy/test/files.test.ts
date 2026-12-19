@@ -108,10 +108,11 @@ describe("resolveInside", () => {
     expect(resolveInside(root, "/link", realpath)).toEqual({ ok: false, status: 403 });
     expect(resolveInside(root, "/near", realpath)).toEqual({ ok: false, status: 403 });
   });
-  it("does not reject (403) a link that stays inside; a missing file is 404", () => {
-    // statSync is real, so only the containment decision is checked here: it passes the 403 gate and fails on the stat
-    expect(resolveInside(root, "/ok", realpath)).toEqual({ ok: false, status: 404 });
-    expect(resolveInside(root, "/nothing", realpath)).toEqual({ ok: false, status: 404 });
+  it("resolves an in-folder alias to an existing file; a missing file is 404", () => {
+    const file = join(dir, "page.html");
+    const resolveAlias = (path: string) => realpathSync(path === join(dir, "alias.html") ? file : path);
+    expect(resolveInside(dir, "/alias.html", resolveAlias)).toEqual({ ok: true, file });
+    expect(resolveInside(dir, "/nothing", resolveAlias)).toEqual({ ok: false, status: 404 });
   });
   it("rejects traversal segments, dotfiles, NUL and bad escapes before touching the disk", () => {
     for (const [p, status] of [["/a/../b", 403], ["/.git/config", 403], ["/a%00", 400], ["/%E0%A4%A", 400], ["/a%5Cb", 400]] as const) expect(resolveInside(root, p, realpath)).toEqual({ ok: false, status });

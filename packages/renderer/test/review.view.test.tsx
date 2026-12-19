@@ -83,6 +83,19 @@ describe("ReviewView", () => {
     expect(s.onChange).not.toHaveBeenCalled();
   });
 
+  it("keeps a typed draft on Escape but dismisses an empty draft", () => {
+    const s = setup();
+    s.pick();
+    const input = screen.getByLabelText<HTMLTextAreaElement>("Comment text");
+    fireEvent.change(input, { target: { value: "Keep this draft" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(input.value).toBe("Keep this draft");
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByLabelText("Comment text")).toBeNull();
+    expect(s.onChange).not.toHaveBeenCalled();
+  });
+
   it("sends the open threads to the page as pins, and marks the active one when a pin is clicked", () => {
     const s = setup([web("cmt-aaaaaa", "one"), web("cmt-bbbbbb", "two", { resolved: true })]);
     const pins = s.a.setPins.mock.calls.at(-1)![0] as Array<{ id: string; n: number }>;

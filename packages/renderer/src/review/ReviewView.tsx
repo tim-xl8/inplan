@@ -228,7 +228,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
                     e.preventDefault();
                     addComment();
                   }
-                  if (e.key === "Escape") setDraft(null);
+                  if (e.key === "Escape" && !draft.text.trim()) setDraft(null);
                 }}
               />
               <div className="ap-review-actions">

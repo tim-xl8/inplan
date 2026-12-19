@@ -77,8 +77,15 @@ describe("review documents", () => {
     expect(() => setReviewSrc("<p>no iframe</p>", "http://x")).toThrow(ReviewSrcError);
   });
 
+  it("preserves dollar sequences when re-pointing both iframe attributes", () => {
+    const src = "https://example.test/a$1b.html?x=$&y=$'&z=$`";
+    const next = setReviewSrc(createReviewBody({ src: "old.html" }), src);
+    expect(readReviewSrc(next)).toBe(src);
+    expect(next.match(/<iframe[^>]*\ssrc="([^"]*)"/)?.[1]).toBe(createReviewBody({ src }).match(/<iframe[^>]*\ssrc="([^"]*)"/)?.[1]);
+  });
+
   it("refuses sources that can run script or read other things", () => {
-    for (const bad of ["javascript:alert(1)", "data:text/html,<script>1</script>", "file:///etc/passwd", "ftp://x", ""]) {
+    for (const bad of ["javascript:alert(1)", "data:text/html,<script>1</script>", "file:///etc/passwd", "ftp://x", "", " JavaScript:alert(1)", "\tjavascript:alert(1)", "java\tscript:alert(1)", "java\nscript:alert(1)", "VBScript:msgbox(1)", "//evil.test/x", "\\\\evil.test\\x"]) {
       expect(() => checkReviewSrc(bad)).toThrow(ReviewSrcError);
     }
     for (const ok of ["http://localhost:3000/", "https://example.com/a", "artifacts/screens.html", "/workspace/a.html", "C:\\a\\b.html"]) {

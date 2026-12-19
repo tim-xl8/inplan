@@ -44,6 +44,11 @@ export class ReviewSrcError extends Error {}
 export function checkReviewSrc(src: string): string {
   const s = src.trim();
   if (!s) throw new ReviewSrcError("review: --src is empty");
+  // Browsers drop tabs and newlines inside URLs, so "java\tscript:" would still run; refuse any control character.
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(s)) throw new ReviewSrcError("review: --src contains a control character");
+  // "//host/x" loads another host with the page's scheme; ask for an explicit http(s) URL instead.
+  if (/^[\\/]{2}/.test(s)) throw new ReviewSrcError("review: --src must be an http(s) URL or a file path, not a protocol-relative URL");
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(s)?.[1]?.toLowerCase();
   if (scheme && scheme !== "http" && scheme !== "https" && !/^[a-z]$/i.test(scheme)) {
     // A single letter is a Windows drive ("C:\..."), not a scheme.
@@ -92,7 +97,8 @@ export function readReviewSrc(body: string): string | null {
 export function setReviewSrc(body: string, src: string): string {
   const next = checkReviewSrc(src);
   if (readReviewSrc(body) === null) throw new ReviewSrcError("review: the document has no artifact iframe to update");
+  const escaped = escAttr(next);
   return body
-    .replace(SRC_RE, `${REVIEW_SRC_ATTR}="${escAttr(next)}"`)
-    .replace(/(<iframe\b[^>]*?\s)src="[^"]*"/, `$1src="${escAttr(next)}"`);
+    .replace(SRC_RE, () => `${REVIEW_SRC_ATTR}="${escaped}"`)
+    .replace(/(<iframe\b[^>]*?\s)src="[^"]*"/, (_match, prefix: string) => `${prefix}src="${escaped}"`);
 }

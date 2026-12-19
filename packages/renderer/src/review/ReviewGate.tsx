@@ -8,21 +8,29 @@ import { LogEventType, isReviewPath, parse, readReviewSrc, serialize, type Parse
 import { hostApi, type Api, type DocPayload, type ProfileState } from "../api";
 import { ReviewView } from "./ReviewView";
 
-type Phase = { kind: "checking" } | { kind: "other" } | { kind: "review"; payload: DocPayload };
+type Phase = { kind: "checking" } | { kind: "failed" } | { kind: "other" } | { kind: "review"; payload: DocPayload };
 
 export function ReviewGate({ children }: { children: ReactNode }): JSX.Element {
   const [phase, setPhase] = useState<Phase>({ kind: "checking" });
+  const [attempt, retry] = useState(0);
   useEffect(() => {
     let live = true;
-    hostApi()
-      .load()
+    void Promise.resolve().then(() => hostApi().load())
       .then((payload) => live && setPhase(isReviewPath(payload.path) ? { kind: "review", payload } : { kind: "other" }))
-      .catch(() => live && setPhase({ kind: "other" }));
+      .catch(() => live && setPhase({ kind: "failed" }));
     return () => {
       live = false;
     };
-  }, []);
-  if (phase.kind === "checking") return <div className="ap-app" />;
+  }, [attempt]);
+  if (phase.kind === "checking") return <div className="ap-app"><p className="ap-review-empty ap-review-loading" role="status"><span className="ap-spinner-sm" aria-hidden="true" /> Opening document…</p></div>;
+  if (phase.kind === "failed") return (
+    <div className="ap-app ap-review-window">
+      <div className="ap-review-empty" role="alert">
+        <p>Could not open this document. Try loading it again.</p>
+        <button type="button" className="ap-iconbtn ap-review-button" onClick={() => { setPhase({ kind: "checking" }); retry((n) => n + 1); }}>Retry</button>
+      </div>
+    </div>
+  );
   if (phase.kind === "other") return <>{children}</>;
   return <ReviewApp payload={phase.payload} />;
 }

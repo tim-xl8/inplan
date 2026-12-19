@@ -80,6 +80,7 @@ describe("agentTurnFrom", () => {
 
   it("is not ended by the window closing, nor by the human's own saves; a later Finish turn starts another", () => {
     expect(agentTurnFrom([e("user", LogEventType.TurnEnded), e("user", LogEventType.SessionClosed)])).toBe(true);
+    expect(agentTurnFrom([e("user", LogEventType.TurnEnded), e("user", LogEventType.DocumentEdited)])).toBe(true);
     expect(agentTurnFrom([e("user", LogEventType.DocumentEdited)])).toBe(false); // Instant mode: no turn to hold
     expect(agentTurnFrom([e("user", LogEventType.TurnEnded), e("agent", LogEventType.AgentRevised), e("user", LogEventType.TurnEnded)])).toBe(true);
   });
