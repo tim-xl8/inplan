@@ -84,6 +84,35 @@ describe("ReviewGate", () => {
     expect(screen.getByText("Fixed")).toBeTruthy();
   });
 
+  it("explains a damaged review document and recovers on Reload, or when the agent rewrites it", async () => {
+    const good = reviewText();
+    let content = "<!doctype html><p>broken\n<!--inplan v1\n[{not json\n-->\n";
+    const s = open(content, "/w/a.review.html", (api) => {
+      const load = api.load;
+      api.load = async () => ({ ...await load(), content });
+    });
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("damaged and could not be read");
+    expect(screen.queryByText("markdown editor")).toBeNull();
+
+    content = good; // fixed by hand
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    await screen.findByText(/Balance/);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // And without Reload: the agent's next write replaces a damaged file.
+    cleanup();
+    content = "<!doctype html><p>broken\n<!--inplan v1\n[{not json\n-->\n";
+    const again = open(content, "/w/a.review.html", (api) => {
+      const load = api.load;
+      api.load = async () => ({ ...await load(), content });
+    });
+    await screen.findByRole("alert");
+    act(() => again.agent.externalChange(good));
+    await screen.findByText(/Balance/);
+    void s;
+  });
+
   describe("when a save fails", () => {
     const failing = (api: Api, fails: { on: boolean }) => {
       const save = api.save.bind(api);

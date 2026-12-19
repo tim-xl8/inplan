@@ -26,16 +26,18 @@ export function ReviewGate({ children }: { children: ReactNode }): JSX.Element {
     };
   }, [attempt]);
   if (phase.kind === "checking") return <div className="ap-app"><p className="ap-review-empty ap-review-loading" role="status"><span className="ap-spinner-sm" aria-hidden="true" /> {t("review.opening")}</p></div>;
+  const reload = () => { setPhase({ kind: "checking" }); retry((n) => n + 1); };
   if (phase.kind === "failed") return (
     <div className="ap-app ap-review-window">
       <div className="ap-review-empty" role="alert">
         <p>{t("review.openFailed")}</p>
-        <button type="button" className="ap-textbtn" onClick={() => { setPhase({ kind: "checking" }); retry((n) => n + 1); }}>{t("review.retry")}</button>
+        <button type="button" className="ap-textbtn" onClick={reload}>{t("review.retry")}</button>
       </div>
     </div>
   );
   if (phase.kind === "other") return <>{children}</>;
-  return <ReviewApp payload={phase.payload} />;
+  // Keyed by attempt: a reload remounts the window from the payload it just read.
+  return <ReviewApp key={attempt} payload={phase.payload} onReload={reload} />;
 }
 
 const authorOf = (p: ProfileState | null | undefined): string => (p?.user ? (p.user.email ? `${p.user.name} <${p.user.email}>` : p.user.name) : "You");
@@ -43,7 +45,7 @@ const authorOf = (p: ProfileState | null | undefined): string => (p?.user ? (p.u
 type Page = NonNullable<Awaited<ReturnType<NonNullable<Api["reviewPage"]>>>>;
 type PageResult = { src: string; attempt: number } & ({ page: Page } | { error: string });
 
-function ReviewApp({ payload }: { payload: DocPayload }): JSX.Element {
+function ReviewApp({ payload, onReload }: { payload: DocPayload; onReload: () => void }): JSX.Element {
   const t = useT();
   const tRef = useRef(t);
   tRef.current = t; // read inside the page effect, which must not restart when the locale does
@@ -151,7 +153,16 @@ function ReviewApp({ payload }: { payload: DocPayload }): JSX.Element {
     else if (docRef.current) void persist(docRef.current, "backup");
   };
 
-  if (!doc) return <div className="ap-app ap-review-empty">{t("review.unreadable")}</div>;
+  // A damaged file is not a dead end: the agent's next write replaces it (the external-change listener
+  // adopts any readable version), and Reload reads it again after a fix made by hand.
+  if (!doc) return (
+    <div className="ap-app ap-review-window">
+      <div className="ap-review-empty" role="alert">
+        <p>{t("review.unreadable")}</p>
+        <button type="button" className="ap-textbtn" onClick={onReload}>{t("review.reload")}</button>
+      </div>
+    </div>
+  );
   return (
     <div className="ap-app">
       {thinking && (
