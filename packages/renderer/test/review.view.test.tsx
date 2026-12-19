@@ -247,6 +247,23 @@ describe("ReviewView", () => {
     expect(document.activeElement).toBe(screen.getByRole("complementary", { name: "Comments" }));
   });
 
+  it("drops the pending focus move when the host does not apply a delete", () => {
+    const fa = fakeAdapter();
+    let setD!: (d: ParsedDocument) => void;
+    function Harness() {
+      const [d, set] = useState(doc([web("cmt-aaaaaa", "one"), web("cmt-bbbbbb", "two")]));
+      setD = set;
+      return <ReviewView doc={d} author="Me <m@x.y>" pageUrl="http://localhost:6181/?t=x" onChange={() => {}} createAdapter={() => fa.a} />;
+    }
+    render(<Harness />);
+    const reply = screen.getByLabelText("Reply to comment 2");
+    fireEvent.click(screen.getByRole("button", { name: "Delete thread 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete thread" })); // ignored by the host
+    reply.focus();
+    act(() => setD(doc([web("cmt-aaaaaa", "one, edited by the agent"), web("cmt-bbbbbb", "two")])));
+    expect(document.activeElement).toBe(reply);
+  });
+
   it("counts on each filter toggle what turning it on would show", () => {
     const s = setup([web("cmt-aaaaaa", "gone and done", { resolved: true })]);
     s.report({ "cmt-aaaaaa": "none" });

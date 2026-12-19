@@ -102,6 +102,21 @@ describe("inplan review (built CLI)", () => {
     expect(readFileSync(file, "utf8")).toBe(original);
   });
 
+  it("refuses to re-point a review that already has a structural problem, leaving the file as it was", () => {
+    const file = join(home, "broken.review.html");
+    expect(run("review", file, "--src", src).status).toBe(0);
+    expect(run("comment", file, "--web-target", JSON.stringify(target), "--text", "Bigger").status).toBe(0);
+    const parsed = parse(readFileSync(file, "utf8"));
+    // A reply whose parent is missing: the kind of damage a hand edit leaves behind.
+    writeFileSync(file, serialize({ ...parsed, comments: [{ ...parsed.comments[0]!, parentId: "cmt-zzzzzz" }] }));
+    const original = readFileSync(file, "utf8");
+    const r = run("review", file, "--src", "http://localhost:9000/b.html");
+    expect(r.status).toBe(64);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toMatch(/structural problem/);
+    expect(readFileSync(file, "utf8")).toBe(original);
+  });
+
   it("rejects malformed --web-target JSON without changing the review", () => {
     const file = join(home, "screens.review.html");
     const original = buildReviewDoc(file, null, { src }).text;
@@ -141,11 +156,9 @@ describe("buildReviewDoc", () => {
 
   it("refuses to re-point an existing document to an unsafe source", () => {
     const existing = buildReviewDoc(FILE, null, { src: "http://localhost:8000/a.html" }).text;
-    const before = existing;
     for (const src of ["data:text/html,x", "javascript:alert(1)", "//evil.test/x"]) {
       expect(() => buildReviewDoc(FILE, existing, { src })).toThrow(ReviewDocError);
     }
-    expect(existing).toBe(before);
   });
 
   it("refuses to re-point a document that already has a structural problem", () => {
@@ -154,9 +167,8 @@ describe("buildReviewDoc", () => {
     const parsed = parse(withComment);
     // A reply whose parent is missing: the kind of damage a hand edit leaves behind.
     const broken = serialize({ ...parsed, comments: [{ ...parsed.comments[0]!, parentId: "cmt-zzzzzz" }] });
-    const before = broken;
+    expect(() => buildReviewDoc(FILE, broken, { src: "b.html" })).toThrow(ReviewDocError);
     expect(() => buildReviewDoc(FILE, broken, { src: "b.html" })).toThrow(/structural problem/);
-    expect(broken).toBe(before);
   });
 });
 

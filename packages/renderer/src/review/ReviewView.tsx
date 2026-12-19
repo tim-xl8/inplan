@@ -137,11 +137,15 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
   const resolvedShown = all.filter((t) => t.thread.root.resolved && (showDangling || !isDangling(t))).length;
   const railRef = useRef<HTMLElement>(null);
   // After a delete, focus moves to the next card (or the rail when none is left) instead of dropping to <body>.
-  const focusAfterDelete = useRef<string | null | undefined>(undefined);
+  // `deleted` is the thread being removed: if the next document still has it, the host did not apply
+  // the delete, and the pending move is dropped so a later unrelated change can't steal focus.
+  const focusAfterDelete = useRef<{ deleted: string; next: string | null } | null>(null);
   useLayoutEffect(() => {
-    const next = focusAfterDelete.current;
-    if (next === undefined) return;
-    focusAfterDelete.current = undefined;
+    const pending = focusAfterDelete.current;
+    if (!pending) return;
+    focusAfterDelete.current = null;
+    if (doc.comments.some((c) => c.id === pending.deleted)) return;
+    const next = pending.next;
     const head = next ? railRef.current?.querySelector<HTMLElement>(`[data-comment-id="${next}"] .ap-review-thread-head`) : null;
     (head ?? railRef.current)?.focus();
   }, [doc]);
@@ -278,7 +282,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
               onResolved={(v) => onChange(setResolved(docRef.current, t.thread.root.id, v))}
               onDelete={() => {
                 const i = shown.findIndex((x) => x.thread.root.id === t.thread.root.id);
-                focusAfterDelete.current = (shown[i + 1] ?? shown[i - 1])?.thread.root.id ?? null;
+                focusAfterDelete.current = { deleted: t.thread.root.id, next: (shown[i + 1] ?? shown[i - 1])?.thread.root.id ?? null };
                 onChange(deleteComment(docRef.current, t.thread.root.id));
               }}
             />
