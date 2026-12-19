@@ -116,8 +116,8 @@ describe("ReviewView", () => {
     const s = setup([web("cmt-aaaaaa", "one"), web("cmt-bbbbbb", "two")]);
     s.report({ "cmt-aaaaaa": "selector", "cmt-bbbbbb": "none" });
     expect(document.querySelector('[data-comment-id="cmt-bbbbbb"]')).toBeNull();
-    expect(screen.getByText("Detached (1)")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /^Detached/ }));
+    expect(screen.getByText("Show detached (1)")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Show detached/ }));
     const card = document.querySelector('[data-comment-id="cmt-bbbbbb"]') as HTMLElement;
     expect(card.className).toContain("dangling");
     expect(within(card).getByText("Detached")).toBeTruthy();
@@ -250,19 +250,34 @@ describe("ReviewView", () => {
   it("counts on each filter toggle what turning it on would show", () => {
     const s = setup([web("cmt-aaaaaa", "gone and done", { resolved: true })]);
     s.report({ "cmt-aaaaaa": "none" });
-    expect(screen.getByRole("button", { name: "Detached (0)" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Resolved (0)" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /^Resolved/ }));
-    expect(screen.getByRole("button", { name: "Detached (1)" }).getAttribute("aria-pressed")).toBe("false");
-    fireEvent.click(screen.getByRole("button", { name: /^Detached/ }));
-    expect(screen.getByRole("button", { name: "Resolved (1)" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Show detached (0)" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show resolved (0)" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Show resolved/ }));
+    expect(screen.getByRole("button", { name: "Show detached (1)" }).getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: /^Show detached/ }));
+    expect(screen.getByRole("button", { name: "Show resolved (1)" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByText(/gone and done/)).toBeTruthy();
+  });
+
+  it("shows an email-only author instead of a blank name, and the full target on hover", () => {
+    setup([web("cmt-aaaaaa", "one", { author: "<a@b.c>" }), web("cmt-bbbbbb", "two", { author: "Kim <k@x.y>" })]);
+    expect(screen.getByText("a@b.c").tagName).toBe("STRONG");
+    expect(screen.getByText("Kim").tagName).toBe("STRONG");
+    const head = document.querySelector('[data-comment-id="cmt-aaaaaa"] .ap-review-target')!;
+    expect(head.getAttribute("title")).toBe('<button> “Pay now” · [data-testid="pay"]');
+  });
+
+  it("announces hint changes politely", () => {
+    setup();
+    const hint = document.querySelector(".ap-review-hint")!;
+    expect(hint.getAttribute("aria-live")).toBe("polite");
+    expect(hint.textContent).toBe("Waiting for the page to load.");
   });
 
   it("explains when existing comments are hidden by filters", () => {
     setup([web("cmt-aaaaaa", "done", { resolved: true })]);
     expect(screen.getByText("No comments match these filters. 1 hidden.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /^Resolved/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Show resolved/ }));
     expect(screen.getByText(/done/)).toBeTruthy();
   });
 

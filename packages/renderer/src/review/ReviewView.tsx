@@ -39,6 +39,10 @@ const sameStates = (a: Record<string, FoundBy>, b: Record<string, FoundBy>): boo
 /** How long a page gets to report in through the viewer or proxy before it counts as not loading. */
 export const PAGE_LOAD_TIMEOUT_MS = 20_000;
 
+/** The untruncated element description, for the tooltip of a label cut short with an ellipsis. */
+const fullLabel = (t: WebTarget): string => (t.text ? `<${t.tag}> “${t.text}” · ${t.selector}` : `<${t.tag}> ${t.selector}`);
+/** "Name <email>" shows as "Name"; an author that is only "<email>" keeps the address rather than going blank. */
+const displayName = (author: string): string => author.replace(/\s*<.*>$/, "") || author.replace(/^<(.*)>$/, "$1");
 const label = (t: WebTarget): string => (t.text ? `<${t.tag}> “${t.text.length > 40 ? t.text.slice(0, 40) + "…" : t.text}”` : `<${t.tag}> ${t.selector}`);
 
 export function ReviewView(props: ReviewViewProps): JSX.Element {
@@ -171,12 +175,12 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
         <button className="ap-textbtn" type="button" aria-pressed={mode && canPick} disabled={!canPick} onClick={() => setMode((m) => !m)} aria-describedby={hint ? modeHintId : undefined}>
           Comment on element
         </button>
-        {hint && <span id={modeHintId} className="ap-review-hint">{hint}</span>}
+        <span id={modeHintId} className="ap-review-hint" aria-live="polite">{hint}</span>
         <button type="button" className={`ap-chip ap-review-filter${showDangling ? " on" : ""}`} aria-pressed={showDangling} onClick={() => setShowDangling((v) => !v)}>
-          Detached ({detachedShown})
+          Show detached ({detachedShown})
         </button>
         <button type="button" className={`ap-chip ap-review-filter${showResolved ? " on" : ""}`} aria-pressed={showResolved} onClick={() => setShowResolved((v) => !v)}>
-          Resolved ({resolvedShown})
+          Show resolved ({resolvedShown})
         </button>
         <span className="ap-review-spacer" />
         {onFinishTurn && !readOnly && (
@@ -227,7 +231,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
         <aside className="ap-review-rail" aria-label="Comments" ref={railRef} tabIndex={-1}>
           {draft && (
             <div className="ap-review-card ap-review-draft">
-              <div className="ap-review-target">New comment on {label(draft.target)}</div>
+              <div className="ap-review-target" title={fullLabel(draft.target)}>New comment on {label(draft.target)}</div>
               {readOnly && <p className="ap-review-hint" role="status">Your draft is kept. You can add it when the turn is back with you.</p>}
               <textarea
                 autoFocus
@@ -312,16 +316,16 @@ function ThreadCard(p: {
     <div className={`ap-review-card${p.active ? " active" : ""}${dangling ? " dangling" : ""}${root.resolved ? " resolved" : ""}`} data-comment-id={root.id}>
       <button className="ap-review-thread-head" type="button" onClick={p.onSelect}>
         <span className="ap-review-n">{t.n}</span>
-        <span className="ap-review-target">{label(t.target)}</span>
+        <span className="ap-review-target" title={fullLabel(t.target)}>{label(t.target)}</span>
         {dangling && <span className="ap-review-badge">Detached</span>}
         {t.found === "text" && <span className="ap-review-badge">Found by text</span>}
       </button>
       <p className="ap-review-text">
-        <strong>{root.author.replace(/\s*<.*>$/, "")}</strong> {root.text}
+        <strong>{displayName(root.author)}</strong> {root.text}
       </p>
       {t.thread.replies.map((r) => (
         <p key={r.id} className="ap-review-text ap-review-reply">
-          <strong>{r.author.replace(/\s*<.*>$/, "")}</strong> {r.text}
+          <strong>{displayName(r.author)}</strong> {r.text}
         </p>
       ))}
       {agentSuggestsResolve(t) && !root.resolved && <div className="ap-review-badge">Agent suggests resolving</div>}
