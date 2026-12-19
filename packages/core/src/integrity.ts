@@ -3,6 +3,7 @@
 import { anchorLinkCounts } from "./anchors";
 import { isReply, isSpanComment, type Comment, type ParsedDocument } from "./types";
 import { COMMENT_ID_RE } from "./ids";
+import { isWebTarget } from "./review";
 
 export type IntegrityCode =
   | "duplicate_id"
@@ -12,7 +13,8 @@ export type IntegrityCode =
   | "nonspan_has_link"
   | "dangling_link"
   | "missing_parent"
-  | "link_targets_nonspan";
+  | "link_targets_nonspan"
+  | "bad_target";
 
 export interface IntegrityError {
   code: IntegrityCode;
@@ -30,7 +32,8 @@ export interface IntegrityResult {
  *  - ids are unique and well-formed;
  *  - a span comment has exactly one in-body link; replies/doc comments have none;
  *  - referential integrity both ways (links <-> comment objects, parentId -> comment);
- *  - links only target span comments.
+ *  - links only target span comments;
+ *  - a web `target` is well-formed and sits on a document-level root comment.
  */
 export function checkIntegrity(doc: ParsedDocument): IntegrityResult {
   const errors: IntegrityError[] = [];
@@ -60,6 +63,14 @@ export function checkIntegrity(doc: ParsedDocument): IntegrityResult {
     } else if (count > 0) {
       const kind = isReply(c) ? "reply" : "document-level comment";
       errors.push({ code: "nonspan_has_link", commentId: c.id, message: `${kind} ${c.id} must not have an in-body anchor link` });
+    }
+
+    if (c.target !== undefined) {
+      if (!isWebTarget(c.target)) {
+        errors.push({ code: "bad_target", commentId: c.id, message: `comment ${c.id} has a malformed web target` });
+      } else if (isReply(c) || c.anchor !== "doc") {
+        errors.push({ code: "bad_target", commentId: c.id, message: `comment ${c.id}: a web target belongs on a document-level root comment (anchor "doc")` });
+      }
     }
 
     if (isReply(c) && !byId.has(c.parentId!)) {

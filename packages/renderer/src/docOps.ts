@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { escapeLinkText, genId, markdownLink, type Comment, type ParsedDocument, type Question } from "@inplan/core";
+import { escapeLinkText, genId, markdownLink, type Comment, type ParsedDocument, type Question, type WebTarget } from "@inplan/core";
 
 export function nowIso(): string {
   return new Date().toISOString();
@@ -383,6 +383,13 @@ export function addSpanComment(doc: ParsedDocument, selectedText: string, fields
 export function addDocComment(doc: ParsedDocument, fields: NewCommentFields): { doc: ParsedDocument; id: string } {
   const id = genId(takenIds(doc));
   const comment: Comment = { id, anchor: "doc", author: fields.author, date: nowIso(), resolved: false, text: fields.text, ...(fields.question ? { question: fields.question } : {}), ...(fields.agent === false ? { agent: false } : {}), ...(fields.mentions?.length ? { mentions: fields.mentions } : {}) };
+  return { doc: { ...doc, comments: [...doc.comments, comment] }, id };
+}
+
+/** Add a document-level comment that points at an element of the reviewed page (see WebTarget). */
+export function addWebComment(doc: ParsedDocument, target: WebTarget, fields: NewCommentFields): { doc: ParsedDocument; id: string } {
+  const id = genId(takenIds(doc));
+  const comment: Comment = { id, anchor: "doc", author: fields.author, date: nowIso(), resolved: false, text: fields.text, target, ...(fields.agent === false ? { agent: false } : {}) };
   return { doc: { ...doc, comments: [...doc.comments, comment] }, id };
 }
 

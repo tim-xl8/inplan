@@ -62,6 +62,20 @@ describe("opening while the agent holds the turn", () => {
     expect((await mem.agent.log()).map((e) => e.type)).toContain("human_reclaimed");
   });
 
+  it("sets the lock from the destination payload on in-window navigation", async () => {
+    const mem = mount(false);
+    const onNavigated = mem.api.onNavigated!;
+    mem.api.onNavigated = (cb) => onNavigated((payload) => cb({ ...payload, agentTurn: true }));
+    await renderApp();
+    expect(saveBtn().disabled).toBe(false);
+    mem.agent.navigate("# Another plan\n\nThe destination is locked.", "memory://locked");
+    await waitFor(() => expect(document.body.textContent).toContain("The destination is locked."));
+    expect(saveBtn().disabled).toBe(true);
+    expect(finishBtn().disabled).toBe(true);
+    mem.agent.markActive();
+    await waitFor(() => expect(saveBtn().disabled).toBe(false));
+  });
+
   it("opens editable on the human's turn", async () => {
     mount(false);
     await renderApp();

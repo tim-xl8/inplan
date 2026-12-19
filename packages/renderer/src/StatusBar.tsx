@@ -7,9 +7,9 @@ import { renderInline } from "./inlineMarkup";
 
 /**
  * Bottom status bar. While the agent holds the turn it animates "Agent is
- * thinking …" with fixed-width dots; hovering the indicator reveals a "take back
- * control" button (the stuck-lock escape) when `canTakeBack` — the reveal itself
- * is CSS (`.ap-thinking:hover .ap-takeback`), so the button is always in the DOM.
+ * thinking …" with fixed-width dots, followed by a "take back control" button (the
+ * stuck-lock escape) when `canTakeBack`. The button is always visible, so keyboard
+ * and touch users can reach it too.
  *
  * When the agent has relayed notes (`inplan message`), the latest is shown as a
  * clickable chip; clicking opens a scrollable popup with the full session history.
