@@ -9,7 +9,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { forwardRef, useImperativeHandle } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { storeTwoPaneLayout } from "./twoPaneLayout";
 import { createMemoryApi } from "../src/memoryApi";
+
+beforeEach(storeTwoPaneLayout); // these tests use the docked Comments rail
 
 // Exposes the SourceEditor's onCursorLine prop on window so a test can fire it directly — this
 // is how activePreviewLine gets set from the SOURCE pane's cursor (as opposed to a preview

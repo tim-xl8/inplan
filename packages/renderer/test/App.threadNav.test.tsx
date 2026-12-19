@@ -7,7 +7,10 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { forwardRef, useImperativeHandle } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { storeTwoPaneLayout } from "./twoPaneLayout";
 import { createMemoryApi } from "../src/memoryApi";
+
+beforeEach(storeTwoPaneLayout); // these tests use the docked Comments rail
 
 vi.mock("../src/SourceEditor", () => ({
   SourceEditor: forwardRef(function SourceEditorStub(_props: unknown, ref: React.Ref<unknown>) {
