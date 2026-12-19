@@ -628,6 +628,10 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outlin
 .ap-review-page iframe { width: 100%; height: 100%; border: 0; display: block; background: var(--bg); }
 .ap-review-note { position: absolute; z-index: 1; left: 8px; right: 8px; bottom: 8px; margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; overflow-wrap: anywhere; }
 .ap-review-fail { border-color: var(--danger); }
+/* Save status above the review window: a failure takes a row (it needs an answer), an unfinished save is a small
+   marker that does not move the page. */
+.ap-review-note.ap-review-savebar { position: static; margin: 0; border-radius: 0; border-width: 0 0 1px; flex: none; }
+.ap-review-unsaved { position: fixed; z-index: 10; left: 12px; bottom: 10px; padding: 2px 9px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--bg); color: var(--muted); font-size: 12px; box-shadow: var(--shadow-sm); pointer-events: none; }
 .ap-review-rail { flex: 0 0 clamp(190px, 36%, 340px); min-width: 0; overflow-y: auto; background: var(--paper); border-left: 1px solid var(--line); padding: 8px; }
 .ap-review-card { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 8px; }
 .ap-review-card.active { border-color: var(--accent); }

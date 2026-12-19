@@ -321,6 +321,10 @@ export function App(props: EditorProps = {}): JSX.Element {
   /** Bumped each time the editor adopts an external change, so a load still waiting can tell that
    *  something newer than the file it read has already landed. */
   const externalAdoptedRef = useRef(0);
+  /** Bumped each time the agent hands the turn back (its answer, a proposal, an external change). A load
+   *  still in flight compares it to the value it started with, so a stale "agent holds the turn"
+   *  read cannot lock an editor the agent has already answered. */
+  const agentAnsweredRef = useRef(0);
   const [doc, setDoc] = useState<ParsedDocument>(EMPTY);
   // Host-declared read-only doc (e.g. the cloud archived it over the active-doc cap): editing +
   // turn handoff are blocked; the doc stays viewable + downloadable. Set from the load/navigate
@@ -361,6 +365,11 @@ export function App(props: EditorProps = {}): JSX.Element {
   dirtyRef.current = dirty;
   const [status, setStatus] = useState("");
   const [agentThinking, setAgentThinking] = useState(false);
+  // The agent handed the turn back: unlock, and tell any load still in flight (see agentAnsweredRef).
+  const agentAnswered = (): void => {
+    agentAnsweredRef.current++;
+    setAgentThinking(false);
+  };
   const [agentDone, setAgentDone] = useState(false);
   /** The model an agent named when it created this document, while its first draft is still to
    *  come — shown as a dismissible banner so the empty page doesn't read as a broken load. Null once
@@ -576,7 +585,7 @@ export function App(props: EditorProps = {}): JSX.Element {
     // The rebase path preserves the reviewer's explicit park-behind-the-banner choice: only a
     // genuinely new/updated review opens the panel unbidden.
     if (openPanel) setReviewOpen(true);
-    setAgentThinking(false);
+    agentAnswered();
     setStatus(t("msg.proposedReview"));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- setters/refs are stable; t matches the mount effect's stale-t tolerance
   }, []);
@@ -593,6 +602,7 @@ export function App(props: EditorProps = {}): JSX.Element {
     // take seconds) is NEWER than the file `load()` read at the start: the load must not put the
     // older text back over it.
     const adoptedAtStart = externalAdoptedRef.current;
+    const answeredAtStart = agentAnsweredRef.current;
     // A plugin binding owns the body (and its store the comments) but is created before its first
     // sync, so until then both answer for an empty document. Keep the loading screen up until it
     // has synced — bounded — rather than mounting the editor on a blank page that fills in later.
@@ -627,9 +637,10 @@ export function App(props: EditorProps = {}): JSX.Element {
         setDraftPendingModel(draftPending?.model ?? null);
         // Opened while the agent holds the turn (a reload or a reopen after Finish turn): the same
         // lock Finish turn sets, cleared the same way — the agent's answer, or "take back control".
-        // Only ever raised here: an agent that answered while this load was in flight already
-        // cleared it, and a lock this editor raised itself must not be dropped by a stale read.
-        if (agentTurn) setAgentThinking(true);
+        // Only ever raised here, and only if the agent has not answered since this load began: a lock
+        // this editor raised itself must not be dropped by a stale read, and a stale "agent holds the
+        // turn" must not re-lock an editor the agent has already answered.
+        if (agentTurn && agentAnsweredRef.current === answeredAtStart) setAgentThinking(true);
         setLoaded(true);
         // Durable re-show: if a proposal was parked (e.g. the app was closed
         // mid-review), surface it again rather than silently accepting it. Generation-guarded:
@@ -781,7 +792,7 @@ export function App(props: EditorProps = {}): JSX.Element {
             // through with the old document would still reset the saved baseline, clear dirty,
             // rebuild an open review (dropping its hunk selections) and announce an update that
             // was never seen.
-            setAgentThinking(false);
+            agentAnswered();
             return;
           }
         } else {
@@ -791,7 +802,7 @@ export function App(props: EditorProps = {}): JSX.Element {
           // body — keep them from the store so an agent/body refresh can't blank/stale the rail.
           next = commentStore ? { ...parsed, comments: commentStore.list() } : parsed;
         }
-        setAgentThinking(false);
+        agentAnswered();
         // The human may be mid-sentence. Replacing the buffer deletes keystrokes that exist in no
         // other copy, so it is not on the table — but keeping the buffer wholesale drops what the
         // agent just wrote, and the agent writes QUESTIONS. A comment landing here is the agent
@@ -1011,7 +1022,7 @@ export function App(props: EditorProps = {}): JSX.Element {
         setReloadIn(30); // start the auto-close countdown
       }),
       hostApi().onAgentActive(() => {
-        setAgentThinking(false);
+        agentAnswered();
         setStatus(t("msg.agentTook"));
       }),
       // Human-facing notes the agent relays (via `inplan message`) — kept as a session

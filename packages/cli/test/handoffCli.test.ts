@@ -109,6 +109,20 @@ describe("inplan --handoff", () => {
     expect(types).not.toContain("agent_revised"); // no turn marker: the agent's turn was not ended
   });
 
+  it("--handoff is not a flag of review or comment: they run as usual and never report handed_off", () => {
+    const review = join(home, "r.review.html");
+    const made = run(["review", review, "--src", "http://localhost:8000/a.html", "--handoff"]);
+    expect(made.status, made.stderr).toBe(0);
+    expect(JSON.parse(made.stdout.trim())).toMatchObject({ status: "created" });
+
+    const doc = join(home, "c.plan.md");
+    writeFileSync(doc, "# Plan\n\nBody.\n\n<!--inplan\n[]\n-->\n");
+    const commented = run(["comment", doc, "--doc", "--text", "A note.", "--handoff"]);
+    expect(commented.status, commented.stderr).toBe(0);
+    expect(commented.stdout).not.toContain("handed_off");
+    expect(readFileSync(doc, "utf8")).toContain("A note.");
+  });
+
   it("refuses --handoff on a local file that was promoted to the cloud", () => {
     const doc = join(home, "promoted.plan.md");
     writeFileSync(doc, "# Plan\n\nBody.\n\n<!--inplan\n[]\n-->\n");

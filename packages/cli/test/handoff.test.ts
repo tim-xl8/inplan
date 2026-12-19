@@ -122,6 +122,20 @@ describe("waitCycle with handoff", () => {
     expect(await channel.isSuperseded("blocking-waiter")).toBe(false);
   });
 
+  it("still hands off, and reports the marker's cursor, when the cursor cannot be persisted", async () => {
+    const { channel, backend } = await setup("auto");
+    vi.spyOn(channel, "setCursor").mockRejectedValue(new Error("cursor file is read-only"));
+    const stderr = vi.mocked(process.stderr.write);
+    stderr.mockClear();
+    await expect(waitCycle(backend, null, new Set(), undefined, null, { handoff: true })).resolves.toBe("ok");
+    const { entries } = await channel.readSince(0);
+    const marker = entries.filter((e) => e.actor === "agent" && e.type === LogEventType.AgentRevised).at(-1)!;
+    expect(lastOutput()).toMatchObject({ status: "handed_off", closed: false, cursor: marker.seq });
+    // The agent is told the next wait may repeat entries, on stderr (stdout stays the one status line).
+    expect(stderr.mock.calls.map(([c]) => String(c)).join("")).toContain("could not persist the wait cursor");
+    expect(stdout.join("").trim().split("\n")).toHaveLength(1);
+  });
+
   it("leaves the cursor alone when the turn marker cannot be logged", async () => {
     const { channel, backend } = await setup("auto");
     await channel.setCursor(1);

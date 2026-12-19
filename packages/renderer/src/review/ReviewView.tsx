@@ -7,6 +7,7 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import type { ParsedDocument, WebTarget } from "@inplan/core";
+import { useT } from "../i18n";
 import { addReply, addWebComment, deleteComment, setResolved } from "../docOps";
 import { createRadioWrightAdapter, type PageAdapter } from "./adapter";
 import { agentSuggestsResolve, filterCounts, isDangling, pagePins, visibleThreads, webThreads, type FoundBy, type WebThread } from "./pins";
@@ -47,6 +48,10 @@ const label = (t: WebTarget): string => (t.text ? `<${t.tag}> “${t.text.length
 
 export function ReviewView(props: ReviewViewProps): JSX.Element {
   const { doc, author, readOnly, onChange, onFinishTurn } = props;
+  const tr = useT();
+  // Read inside the page's effect, which must not restart when the locale does.
+  const trRef = useRef(tr);
+  trRef.current = tr;
   // The page failed to load through the viewer or proxy (`failure` says why); "Open without comments"
   // then shows the plain source, view only (`viewOnly`), until the user retries.
   const [failure, setFailure] = useState<string | null>(null);
@@ -83,7 +88,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
     if (!a) return;
     let live = true;
     let failed = false;
-    const timer = setTimeout(() => fail("The page did not load with comments in time."), PAGE_LOAD_TIMEOUT_MS);
+    const timer = setTimeout(() => fail(trRef.current("review.failTimeout")), PAGE_LOAD_TIMEOUT_MS);
     function fail(message: string) {
       if (!live) return;
       clearTimeout(timer);
@@ -96,7 +101,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
       if (!live) return;
       clearTimeout(timer);
       if (!failed) setReady(true);
-    }, () => fail("Could not start commenting on this page."));
+    }, () => fail(trRef.current("review.failStart")));
     const off = [
       ...(a.onError ? [a.onError((e) => fail(e.message))] : []),
       ...(a.onCancel ? [a.onCancel(() => { if (live) setMode(false); })] : []),
@@ -170,31 +175,31 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
   };
 
   const canPick = !!adapter && ready && !readOnly && !failure;
-  const hint = readOnly ? props.readOnlyReason ?? "This review is read-only."
-    : mode ? "Select an element, or press Esc to cancel."
-    : failure ? "Commenting is unavailable until the page is ready."
-    : props.pageStatus === "loading" || (adapter && !ready) ? "Waiting for the page to load."
-    : !pageUrl ? "Open a source before commenting."
-    : viewOnly ? "Comments are off for this preview."
-    : !canPick ? "Viewing only: this host cannot pick elements on this page." : null;
+  const hint = readOnly ? props.readOnlyReason ?? tr("review.hintReadOnly")
+    : mode ? tr("review.hintPick")
+    : failure ? tr("review.hintFailed")
+    : props.pageStatus === "loading" || (adapter && !ready) ? tr("review.hintWaiting")
+    : !pageUrl ? tr("review.hintOpenSource")
+    : viewOnly ? tr("review.hintOff")
+    : !canPick ? tr("review.hintViewOnly") : null;
 
   return (
     <div className="ap-review-window">
-      <div className="ap-review-bar" role="toolbar" aria-label="Review">
+      <div className="ap-review-bar" role="toolbar" aria-label={tr("review.toolbar")}>
         <button className="ap-textbtn" type="button" aria-pressed={mode && canPick} disabled={!canPick} onClick={() => setMode((m) => !m)} aria-describedby={hint ? modeHintId : undefined}>
-          Comment on element
+          {tr("review.commentOnElement")}
         </button>
         <span id={modeHintId} className="ap-review-hint" aria-live="polite">{hint}</span>
         <button type="button" className={`ap-chip ap-review-filter${showDangling ? " on" : ""}`} aria-pressed={showDangling} onClick={() => setShowDangling((v) => !v)}>
-          Show detached ({detachedShown})
+          {tr("review.showDetached", { n: detachedShown })}
         </button>
         <button type="button" className={`ap-chip ap-review-filter${showResolved ? " on" : ""}`} aria-pressed={showResolved} onClick={() => setShowResolved((v) => !v)}>
-          Show resolved ({resolvedShown})
+          {tr("review.showResolved", { n: resolvedShown })}
         </button>
         <span className="ap-review-spacer" />
         {onFinishTurn && !readOnly && (
           <button className="ap-textbtn" type="button" onClick={onFinishTurn}>
-            Finish turn
+            {tr("review.finishTurn")}
           </button>
         )}
       </div>
@@ -203,17 +208,17 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
           {failure && !viewOnly && (
             <div className="ap-review-note ap-review-fail" role="alert">
               <span>{failure}</span>
-              <button className="ap-textbtn" type="button" onClick={() => setReload((n) => n + 1)}>Retry</button>
+              <button className="ap-textbtn" type="button" onClick={() => setReload((n) => n + 1)}>{tr("review.retry")}</button>
               {props.fallbackUrl && (
                 <button className="ap-textbtn" type="button" onClick={() => setViewOnly(true)}>
-                  Open without comments
+                  {tr("review.openWithout")}
                 </button>
               )}
             </div>
           )}
           {viewOnly && (
             <div className="ap-review-note">
-              <span>Viewing only: comments are off for this page.</span>
+              <span>{tr("review.viewingOnly")}</span>
               <button
                 className="ap-textbtn"
                 type="button"
@@ -222,33 +227,33 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
                   setFailure(null);
                 }}
               >
-                Try again with comments
+                {tr("review.tryAgainWithComments")}
               </button>
             </div>
           )}
           {pageUrl ? (
-            <iframe key={reload} ref={frameRef} title="Reviewed page" src={pageUrl} />
+            <iframe key={reload} ref={frameRef} title={tr("review.pageTitle")} src={pageUrl} />
           ) : props.pageStatus === "loading" ? (
-            <p className="ap-review-empty ap-review-loading" role="status"><span className="ap-spinner-sm" aria-hidden="true" /> Loading source preview…</p>
+            <p className="ap-review-empty ap-review-loading" role="status"><span className="ap-spinner-sm" aria-hidden="true" /> {tr("review.loadingSource")}</p>
           ) : (
             <div className="ap-review-empty" role="alert">
-              <p>{props.pageStatus?.error ?? "This page cannot be shown here."}</p>
-              {props.pageStatus?.retry && <button className="ap-textbtn" type="button" onClick={props.pageStatus.retry}>Retry</button>}
+              <p>{props.pageStatus?.error ?? tr("review.cannotShow")}</p>
+              {props.pageStatus?.retry && <button className="ap-textbtn" type="button" onClick={props.pageStatus.retry}>{tr("review.retry")}</button>}
             </div>
           )}
         </div>
-        <aside className="ap-review-rail" aria-label="Comments" ref={railRef} tabIndex={-1}>
+        <aside className="ap-review-rail" aria-label={tr("review.rail")} ref={railRef} tabIndex={-1}>
           {draft && (
             <div className="ap-review-card ap-review-draft">
-              <div className="ap-review-target" title={fullLabel(draft.target)}>New comment on {label(draft.target)}</div>
-              {readOnly && <p className="ap-review-hint" role="status">Your draft is kept. You can add it when the turn is back with you.</p>}
-              {!readOnly && failure && <p className="ap-review-hint" role="status">The page is not loading right now. You can still add this comment; it stays on the element you picked.</p>}
+              <div className="ap-review-target" title={fullLabel(draft.target)}>{tr("review.newCommentOn", { target: label(draft.target) })}</div>
+              {readOnly && <p className="ap-review-hint" role="status">{tr("review.draftKept")}</p>}
+              {!readOnly && failure && <p className="ap-review-hint" role="status">{tr("review.draftPageDown")}</p>}
               <textarea
                 autoFocus
                 readOnly={readOnly}
                 className="ap-profile-input"
-                aria-label="Comment text"
-                placeholder="Write a comment (⌘/Ctrl+Enter to add)"
+                aria-label={tr("review.commentText")}
+                placeholder={tr("review.commentPlaceholder")}
                 value={draft.text}
                 onChange={(e) => setDraft({ ...draft, text: e.target.value })}
                 onKeyDown={(e) => {
@@ -263,17 +268,17 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
               />
               <div className="ap-review-actions">
                 <button className="ap-textbtn" type="button" onClick={addComment} disabled={readOnly || !draft.text.trim()}>
-                  Add comment
+                  {tr("review.addComment")}
                 </button>
                 <button className="ap-textbtn" type="button" onClick={() => setDraft(null)}>
-                  Cancel
+                  {tr("review.cancel")}
                 </button>
               </div>
             </div>
           )}
           {shown.length === 0 && !draft && <p className="ap-review-empty">{all.length
-            ? `No comments match these filters. ${all.length} hidden.`
-            : canPick ? "No comments yet. Choose Comment on element, then select an element." : "No comments yet."}</p>}
+            ? tr("review.noMatch", { n: all.length })
+            : canPick ? tr("review.noneYetPick") : tr("review.noneYet")}</p>}
           {shown.map((t) => (
             <ThreadCard
               key={t.thread.root.id}
@@ -314,6 +319,7 @@ function ThreadCard(p: {
   onDelete(): void;
 }): JSX.Element {
   const { t } = p;
+  const tr = useT();
   const root = t.thread.root;
   const [reply, setReply] = useState("");
   const { confirmDelete } = p;
@@ -331,8 +337,8 @@ function ThreadCard(p: {
       <button className="ap-review-thread-head" type="button" onClick={p.onSelect}>
         <span className="ap-review-n">{t.n}</span>
         <span className="ap-review-target" title={fullLabel(t.target)}>{label(t.target)}</span>
-        {dangling && <span className="ap-review-badge">Detached</span>}
-        {t.found === "text" && <span className="ap-review-badge">Found by text</span>}
+        {dangling && <span className="ap-review-badge">{tr("review.badgeDetached")}</span>}
+        {t.found === "text" && <span className="ap-review-badge">{tr("review.badgeFoundByText")}</span>}
       </button>
       <p className="ap-review-text">
         <strong>{displayName(root.author)}</strong> {root.text}
@@ -342,11 +348,11 @@ function ThreadCard(p: {
           <strong>{displayName(r.author)}</strong> {r.text}
         </p>
       ))}
-      {agentSuggestsResolve(t) && !root.resolved && <div className="ap-review-badge">Agent suggests resolving</div>}
+      {agentSuggestsResolve(t) && !root.resolved && <div className="ap-review-badge">{tr("review.agentSuggests")}</div>}
       {!p.readOnly && (
         <>
           <form className="ap-review-actions ap-review-reply-form" onSubmit={(e) => { e.preventDefault(); submitReply(); }}>
-            <textarea className="ap-profile-input" rows={1} aria-label={`Reply to comment ${t.n}`} value={reply} placeholder="Write a reply (⌘/Ctrl+Enter to send)"
+            <textarea className="ap-profile-input" rows={1} aria-label={tr("review.replyLabel", { n: t.n })} value={reply} placeholder={tr("review.replyPlaceholder")}
               onChange={(e) => setReply(e.target.value)}
               onKeyDown={(e) => {
                 // Same convention as the new-comment composer: Enter is a new line, ⌘/Ctrl+Enter sends.
@@ -356,21 +362,21 @@ function ThreadCard(p: {
                   submitReply();
                 }
               }} />
-            <button className="ap-textbtn" type="submit" disabled={!reply.trim()}>Reply</button>
+            <button className="ap-textbtn" type="submit" disabled={!reply.trim()}>{tr("review.reply")}</button>
           </form>
           <div className="ap-review-actions">
             <button className="ap-textbtn" type="button" onClick={() => p.onResolved(!root.resolved)}>
-              {root.resolved ? "Reopen" : "Resolve"}
+              {root.resolved ? tr("review.reopen") : tr("review.resolve")}
             </button>
             <button className="ap-textbtn ap-review-delete" type="button" ref={deleteButton}
-              onClick={() => p.onConfirmDelete(true)} aria-label={`Delete thread ${t.n}`} aria-expanded={confirmDelete}>Delete thread</button>
+              onClick={() => p.onConfirmDelete(true)} aria-label={tr("review.deleteThreadLabel", { n: t.n })} aria-expanded={confirmDelete}>{tr("review.deleteThread")}</button>
           </div>
           {confirmDelete && (
             <div className="ap-review-confirm" onKeyDown={(e) => { if (e.key === "Escape") cancelDelete(); }}>
-              <p>Delete this thread and all its replies?</p>
+              <p>{tr("review.deleteConfirm")}</p>
               <div className="ap-review-actions">
-                <button className="ap-textbtn" type="button" autoFocus onClick={cancelDelete}>Cancel</button>
-                <button className="ap-textbtn ap-review-delete" type="button" onClick={p.onDelete}>Yes, delete thread</button>
+                <button className="ap-textbtn" type="button" autoFocus onClick={cancelDelete}>{tr("review.cancel")}</button>
+                <button className="ap-textbtn ap-review-delete" type="button" onClick={p.onDelete}>{tr("review.deleteYes")}</button>
               </div>
             </div>
           )}

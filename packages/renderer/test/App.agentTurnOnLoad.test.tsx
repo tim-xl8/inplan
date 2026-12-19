@@ -76,6 +76,36 @@ describe("opening while the agent holds the turn", () => {
     await waitFor(() => expect(saveBtn().disabled).toBe(false));
   });
 
+  it("does not lock again when the agent answered while the load was still in flight", async () => {
+    document.body.innerHTML = '<div id="root"></div>';
+    const mem = createMemoryApi({ content: DOC });
+    const load = mem.api.load.bind(mem.api);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    // A read taken while the agent held the turn, delivered after the agent has already answered.
+    mem.api.load = async (): Promise<DocPayload> => {
+      const payload = await load();
+      await gate;
+      return { ...payload, agentTurn: true };
+    };
+    (window as unknown as { api: unknown }).api = mem.api;
+    const { App } = await import("../src/App");
+    render(<App />);
+    mem.agent.markActive(); // the agent's answer arrives first
+    release();
+    await waitFor(() => expect(document.body.textContent).toContain("Hello world."));
+    expect(document.body.textContent).not.toMatch(/Agent is thinking/i);
+    expect(saveBtn().disabled).toBe(false);
+  });
+
+  it("keeps the lock this editor raised with its own Finish turn", async () => {
+    mount(false);
+    await renderApp();
+    fireEvent.click(finishBtn());
+    await waitFor(() => expect(document.body.textContent).toMatch(/Agent is thinking/i));
+    expect(saveBtn().disabled).toBe(true);
+  });
+
   it("opens editable on the human's turn", async () => {
     mount(false);
     await renderApp();

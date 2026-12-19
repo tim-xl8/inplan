@@ -5,12 +5,15 @@
 
 import { useCallback, useEffect, useRef, useState, type JSX, type ReactNode } from "react";
 import { LogEventType, isReviewPath, parse, readReviewSrc, serialize, type ParsedDocument } from "@inplan/core";
+import { AgentThinking } from "../AgentThinking";
 import { hostApi, type Api, type DocPayload, type ProfileState } from "../api";
+import { useT } from "../i18n";
 import { ReviewView } from "./ReviewView";
 
 type Phase = { kind: "checking" } | { kind: "failed" } | { kind: "other" } | { kind: "review"; payload: DocPayload };
 
 export function ReviewGate({ children }: { children: ReactNode }): JSX.Element {
+  const t = useT();
   const [phase, setPhase] = useState<Phase>({ kind: "checking" });
   const [attempt, retry] = useState(0);
   useEffect(() => {
@@ -22,12 +25,12 @@ export function ReviewGate({ children }: { children: ReactNode }): JSX.Element {
       live = false;
     };
   }, [attempt]);
-  if (phase.kind === "checking") return <div className="ap-app"><p className="ap-review-empty ap-review-loading" role="status"><span className="ap-spinner-sm" aria-hidden="true" /> Opening document…</p></div>;
+  if (phase.kind === "checking") return <div className="ap-app"><p className="ap-review-empty ap-review-loading" role="status"><span className="ap-spinner-sm" aria-hidden="true" /> {t("review.opening")}</p></div>;
   if (phase.kind === "failed") return (
     <div className="ap-app ap-review-window">
       <div className="ap-review-empty" role="alert">
-        <p>Could not open this document. Try loading it again.</p>
-        <button type="button" className="ap-textbtn" onClick={() => { setPhase({ kind: "checking" }); retry((n) => n + 1); }}>Retry</button>
+        <p>{t("review.openFailed")}</p>
+        <button type="button" className="ap-textbtn" onClick={() => { setPhase({ kind: "checking" }); retry((n) => n + 1); }}>{t("review.retry")}</button>
       </div>
     </div>
   );
@@ -41,9 +44,19 @@ type Page = NonNullable<Awaited<ReturnType<NonNullable<Api["reviewPage"]>>>>;
 type PageResult = { src: string; attempt: number } & ({ page: Page } | { error: string });
 
 function ReviewApp({ payload }: { payload: DocPayload }): JSX.Element {
+  const t = useT();
+  const tRef = useRef(t);
+  tRef.current = t; // read inside the page effect, which must not restart when the locale does
   const api = hostApi();
   const [doc, setDoc] = useState<ParsedDocument | null>(() => safeParse(payload.content));
   const [thinking, setThinking] = useState(payload.agentTurn === true);
+  // Saving: the comments are not safe until a save has succeeded, so an unfinished or failed save is
+  // shown ("unsaved"), a failed one says what to do, and a turn is handed over only once its save landed.
+  const [issue, setIssue] = useState<"backup" | "turn" | null>(null);
+  const [saving, setSaving] = useState(0);
+  const [finishing, setFinishing] = useState(false);
+  const latestSave = useRef(0);
+  const finishingRef = useRef(false);
   const [result, setResult] = useState<PageResult | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [profile, setProfile] = useState<ProfileState | null>(() => api.profile?.get() ?? null);
@@ -72,58 +85,99 @@ function ReviewApp({ payload }: { payload: DocPayload }): JSX.Element {
     if (!src) return;
     let live = true;
     const unavailable = (error: string) => { if (live) setResult({ src, attempt, error }); };
+    const tr = tRef.current;
     // Hosts without a mapping can still frame a web URL without the picker.
     void Promise.resolve().then(() => api.reviewPage ? api.reviewPage(src) : /^https?:/i.test(src) ? { url: src } : null).then(
       (page) => {
         if (!live) return;
         if (page?.url) setResult({ src, attempt, page });
         else unavailable(/^https?:/i.test(src)
-          ? "This window could not open the source page. Check the address and try again."
-          : `Could not open the source file: ${src}. Check that it still exists, then try again.`);
+          ? tr("review.errPage")
+          : tr("review.errFile", { src }));
       },
-      () => unavailable("Could not prepare the source preview. Try again."),
+      () => unavailable(tr("review.errPrepare")),
     );
     return () => { live = false; };
   }, [api, src, attempt]);
   const current = result?.src === src && result.attempt === attempt ? result : null;
   const page = current && "page" in current ? current.page : null;
-  const pageStatus = !src ? { error: "This review has no source. Set a source and reopen the review." }
+  const pageStatus = !src ? { error: t("review.noSource") }
     : current && "error" in current ? { error: current.error, retry: () => setAttempt((n) => n + 1) }
     : !page ? "loading" as const : undefined;
 
-  const onChange = useCallback(
-    (next: ParsedDocument) => {
-      if (payload.readOnly === true || thinking) return;
-      setDoc(next);
-      void api.save(serialize(next), { kind: "backup", cadence: "turn" });
+  const persist = useCallback(
+    async (next: ParsedDocument, kind: "backup" | "canonical"): Promise<boolean> => {
+      const id = ++latestSave.current;
+      setSaving((n) => n + 1);
+      try {
+        await api.save(serialize(next), { kind, cadence: "turn" });
+        // A newer save is still on its way: it, not this one, decides whether the page is saved. A
+        // failed handoff stays reported until a handoff succeeds; a backup cannot clear it.
+        setIssue((cur) => (cur === "turn" && kind === "backup" ? cur : id === latestSave.current ? null : cur));
+        return true;
+      } catch {
+        setIssue((cur) => (cur === "turn" ? cur : kind === "canonical" ? "turn" : "backup"));
+        return false;
+      } finally {
+        setSaving((n) => n - 1);
+      }
     },
-    [api, payload.readOnly, thinking],
+    [api],
   );
 
-  const finishTurn = useCallback(() => {
-    if (!docRef.current || payload.readOnly === true || thinking) return;
-    void api.save(serialize(docRef.current), { kind: "canonical", cadence: "turn" });
-    setThinking(true);
-  }, [api, payload.readOnly, thinking]);
+  const locked = thinking || finishing;
+  const onChange = useCallback(
+    (next: ParsedDocument) => {
+      if (payload.readOnly === true || locked) return;
+      setDoc(next);
+      void persist(next, "backup");
+    },
+    [payload.readOnly, locked, persist],
+  );
 
-  if (!doc) return <div className="ap-app ap-review-empty">This review document could not be read.</div>;
+  const finishTurn = useCallback(async () => {
+    const current = docRef.current;
+    if (!current || payload.readOnly === true || thinking || finishingRef.current) return;
+    finishingRef.current = true;
+    setFinishing(true);
+    const saved = await persist(current, "canonical");
+    finishingRef.current = false;
+    setFinishing(false);
+    if (saved) setThinking(true); // the agent has the turn only once its copy is saved
+  }, [payload.readOnly, thinking, persist]);
+
+  const retrySave = () => {
+    if (issue === "turn") void finishTurn();
+    else if (docRef.current) void persist(docRef.current, "backup");
+  };
+
+  if (!doc) return <div className="ap-app ap-review-empty">{t("review.unreadable")}</div>;
   return (
     <div className="ap-app">
       {thinking && (
-        <div className="ap-thinking ap-review-thinking">
-          <span role="status">Agent is thinking…</span>
-          {payload.readOnly !== true && <button type="button" className="ap-takeback" onClick={() => {
-            setThinking(false);
-            void api.logAction(LogEventType.HumanReclaimed);
-          }}>Take back control</button>}
+        <div className="ap-review-thinking">
+          <AgentThinking
+            canTakeBack={payload.readOnly !== true}
+            onTakeBack={() => {
+              setThinking(false);
+              void api.logAction(LogEventType.HumanReclaimed);
+            }}
+          />
         </div>
       )}
+      {issue && (
+        <div className="ap-review-note ap-review-fail ap-review-savebar" role="alert">
+          <span>{t(issue === "turn" ? "review.turnFailed" : "review.saveFailed")}</span>
+          <button type="button" className="ap-textbtn" onClick={retrySave}>{t("review.retry")}</button>
+        </div>
+      )}
+      {!issue && saving > 0 && <span className="ap-review-unsaved">{t("status.unsaved")}</span>}
       <ReviewView
         key={src}
         doc={doc}
         author={authorOf(profile)}
-        readOnly={payload.readOnly === true || thinking}
-        {...(thinking ? { readOnlyReason: "Comments are paused while the agent has the turn." } : {})}
+        readOnly={payload.readOnly === true || locked}
+        {...(thinking ? { readOnlyReason: t("review.pausedReason") } : {})}
         pageUrl={page?.url ?? null}
         {...(pageStatus ? { pageStatus } : {})}
         {...(page?.viewerOrigin ? { viewerOrigin: page.viewerOrigin } : {})}

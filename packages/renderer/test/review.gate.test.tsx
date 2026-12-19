@@ -5,13 +5,15 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { parse, serialize, createReviewBody, type Comment, type WebTarget } from "@inplan/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { setApiOverride, type Api } from "../src/api";
+import { setApiOverride, type Api, type I18nState } from "../src/api";
+import { EN } from "../src/i18n";
 import { createMemoryApi } from "../src/memoryApi";
 import { ReviewGate } from "../src/review/ReviewGate";
 
 afterEach(() => {
   cleanup();
   setApiOverride(null);
+  delete (window as unknown as { api?: unknown }).api;
 });
 
 const target: WebTarget = { tag: "h2", selector: "h2", text: "Balance", box: { x: 0, y: 0, w: 10, h: 10 }, vw: 100, vh: 100 };
@@ -73,13 +75,99 @@ describe("ReviewGate", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Finish turn" }));
     await waitFor(() => expect(s.saves.at(-1)!.options.kind).toBe("canonical"));
-    expect(screen.getByText("Agent is thinking…")).toBeTruthy();
+    expect(screen.getByText("Agent is thinking").getAttribute("role")).toBe("status");
     expect(screen.queryByRole("button", { name: "Reopen" })).toBeNull(); // locked
 
     act(() => s.agent.externalChange(reviewText([{ ...comment, resolved: true }, { id: "cmt-bbbbbb", parentId: "cmt-aaaaaa", text: "Fixed", author: "Agent <a@b.c>", date: "2026-12-02T00:00:00Z", resolved: false, may_resolve: true }])));
-    await waitFor(() => expect(screen.queryByText("Agent is thinking…")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Agent is thinking")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: /^Show resolved/ }));
     expect(screen.getByText("Fixed")).toBeTruthy();
+  });
+
+  describe("when a save fails", () => {
+    const failing = (api: Api, fails: { on: boolean }) => {
+      const save = api.save.bind(api);
+      api.save = async (c, o) => {
+        if (fails.on) throw new Error("disk full");
+        return save(c, o);
+      };
+    };
+
+    it("says so, keeps the change, and Retry saves the latest page", async () => {
+      const fails = { on: true };
+      const s = open(reviewText(), "/w/a.review.html", (api) => failing(api, fails));
+      await waitFor(() => expect(document.querySelector(".ap-review-window")).toBeTruthy());
+      fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toContain("Couldn't save your comments");
+      expect(screen.getByRole("button", { name: "Show resolved (1)" })).toBeTruthy(); // the change is still in the window
+      expect(s.saves).toHaveLength(0); // nothing was stored
+
+      fails.on = false;
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+      expect(s.saves.at(-1)!.options.kind).toBe("backup");
+      expect(parse(s.saves.at(-1)!.content).comments[0]!.resolved).toBe(true);
+    });
+
+    it("does not hand the turn to the agent, and offers to try again", async () => {
+      const fails = { on: true };
+      const s = open(reviewText(), "/w/a.review.html", (api) => failing(api, fails));
+      await waitFor(() => expect(document.querySelector(".ap-review-window")).toBeTruthy());
+      fireEvent.click(screen.getByRole("button", { name: "Finish turn" }));
+      expect((await screen.findByRole("alert")).textContent).toContain("Couldn't hand the turn to the agent");
+      expect(screen.queryByText("Agent is thinking")).toBeNull();
+      expect(screen.getByRole("button", { name: "Resolve" })).toBeTruthy(); // still editable
+
+      // A later backup cannot clear a failed handoff: the agent still has no turn.
+      fails.on = false;
+      fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+      await waitFor(() => expect(s.saves.length).toBeGreaterThan(0));
+      expect(screen.getByRole("alert").textContent).toContain("hand the turn");
+
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await screen.findByText("Agent is thinking");
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(s.saves.at(-1)!.options.kind).toBe("canonical");
+    });
+
+    it("marks the page unsaved while a save is still pending, then clears it", async () => {
+      let finish!: () => void;
+      const hold = new Promise<void>((resolve) => { finish = resolve; });
+      open(reviewText(), "/w/a.review.html", (api) => {
+        const save = api.save.bind(api);
+        api.save = async (c, o) => { await hold; return save(c, o); };
+      });
+      await waitFor(() => expect(document.querySelector(".ap-review-window")).toBeTruthy());
+      expect(screen.queryByText("unsaved")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+      expect(await screen.findByText("unsaved")).toBeTruthy();
+      await act(async () => finish());
+      await waitFor(() => expect(screen.queryByText("unsaved")).toBeNull());
+    });
+  });
+
+  it("takes every label from the host's catalog, including the shared thinking indicator", async () => {
+    const catalogs = {
+      en: EN,
+      xx: {
+        "review.commentOnElement": "XX-PICK", "review.rail": "XX-RAIL", "review.showResolved": "XX-RESOLVED {n}",
+        "review.pausedReason": "XX-PAUSED", "status.thinking": "XX-THINKING", "status.takeBack": "XX-TAKEBACK",
+      },
+    };
+    const state: I18nState = { locale: "xx", catalogs, available: [{ code: "xx", label: "XX" }], setLocale: () => {} };
+    (window as unknown as { api: unknown }).api = { i18n: { get: () => state, subscribe: () => () => {} } };
+    open(reviewText(), "/w/a.review.html", (api) => {
+      const load = api.load;
+      api.load = async () => ({ ...await load(), agentTurn: true });
+    });
+    expect(await screen.findByText("XX-THINKING")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "XX-TAKEBACK" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "XX-PICK" })).toBeTruthy();
+    expect(screen.getByRole("complementary", { name: "XX-RAIL" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^XX-RESOLVED/ })).toBeTruthy();
+    expect(screen.getByText("XX-PAUSED")).toBeTruthy();
+    expect(screen.queryByText("Agent is thinking")).toBeNull();
   });
 
   it("uses the host's page mapping, and its viewer origin enables picking", async () => {
@@ -118,9 +206,9 @@ describe("ReviewGate", () => {
       api.load = async () => ({ ...await load(), agentTurn: true });
       api.logAction = log;
     });
-    expect((await screen.findByText("Agent is thinking…")).getAttribute("role")).toBe("status");
+    expect((await screen.findByText("Agent is thinking")).getAttribute("role")).toBe("status");
     expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Take back control" }));
+    fireEvent.click(screen.getByRole("button", { name: /take back control/i })); // the same wording as the Markdown editor
     expect(screen.getByRole("button", { name: "Resolve" })).toBeTruthy();
     expect(log).toHaveBeenCalledWith("human_reclaimed");
   });
