@@ -341,7 +341,7 @@ export function App(props: EditorProps = {}): JSX.Element {
   const [telemetry, setTelemetry] = useState(false); // opt-in anonymous usage analytics — default OFF
   const [panes, setPanes] = useState<1 | 2 | 3>(() => {
     const p = readLayout().panes;
-    return p === 1 || p === 2 || p === 3 ? p : 2;
+    return p === 1 || p === 2 || p === 3 ? p : 1; // first run: preview only; comments open as an overlay
   });
   // Counts source-pane edits during the first-run tour (gates its "edit the source" step). Only
   // bumped while `props.onboarding` is set, so normal editing pays nothing for it.
@@ -2888,6 +2888,7 @@ export function App(props: EditorProps = {}): JSX.Element {
           <>
             {!overlayComments && <VSplitter width={cmtW} setWidth={setCmtW} />}
           <section className={`ap-pane ap-rail${overlayComments ? " ap-rail--overlay" : ""}`} ref={railRef} style={{ width: cmtW }} data-onboard="comments">
+            {overlayComments && <VSplitter width={cmtW} setWidth={setCmtW} overlay />}
             {panes === 2 && <PaneTabs tab={rightTab} onTab={setRightTab} />}
             <div className="ap-rail-scroll">
             <div className="ap-rail-head">
@@ -3054,7 +3055,7 @@ function PaneIcon({ n }: { n: 1 | 2 | 3 }): JSX.Element {
 
 // Draggable vertical splitter sitting on a side pane's left edge. Dragging left
 // widens the pane to its right (the flexible preview absorbs the rest).
-function VSplitter({ width, setWidth }: { width: number; setWidth: (w: number) => void }): JSX.Element {
+function VSplitter({ width, setWidth, overlay }: { width: number; setWidth: (w: number) => void; overlay?: boolean }): JSX.Element {
   const t = useT();
   const onDown = (e: ReactMouseEvent) => {
     e.preventDefault();
@@ -3070,7 +3071,7 @@ function VSplitter({ width, setWidth }: { width: number; setWidth: (w: number) =
     document.addEventListener("mouseup", onUp);
     document.body.style.cursor = "col-resize";
   };
-  return <div className="ap-vsplit" onMouseDown={onDown} title={t("splitter.resize")} role="separator" aria-orientation="vertical" />;
+  return <div className={overlay ? "ap-vsplit ap-vsplit--overlay" : "ap-vsplit"} onMouseDown={onDown} title={t("splitter.resize")} role="separator" aria-orientation="vertical" />;
 }
 
 function PaneTabs({ tab, onTab }: { tab: "comments" | "source"; onTab: (t: "comments" | "source") => void }): JSX.Element {

@@ -267,6 +267,7 @@ body {
 /* draggable vertical splitter between panes */
 .ap-vsplit { flex: 0 0 6px; cursor: col-resize; background: var(--line); }
 .ap-vsplit:hover, .ap-vsplit:active { background: var(--accent); }
+.ap-vsplit--overlay { position: absolute; inset: 0 auto 0 0; width: 6px; z-index: 1; background: transparent; }
 .ap-pane:last-child { border-right: 0; }
 .ap-source { flex: 1; overflow: auto; }
 .ap-src-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); background: var(--bg); flex: 0 0 auto; }
