@@ -264,6 +264,18 @@ describe("ReviewView", () => {
     expect(document.activeElement).toBe(reply);
   });
 
+  it("drops an open delete confirmation when the agent takes the turn, so it does not come back", () => {
+    const s = setup([web("cmt-aaaaaa", "one")]);
+    fireEvent.click(screen.getByRole("button", { name: "Delete thread 1" }));
+    expect(screen.getByText("Delete this thread and all its replies?")).toBeTruthy();
+    const view = (readOnly: boolean) => <ReviewView doc={doc([web("cmt-aaaaaa", "one")])} author="Me <m@x.y>" pageUrl="http://localhost:6181/?t=x" onChange={s.onChange} createAdapter={() => s.a} readOnly={readOnly} />;
+    s.rerender(view(true));
+    s.rerender(view(false));
+    expect(screen.queryByText("Delete this thread and all its replies?")).toBeNull();
+    expect(screen.getByRole("button", { name: "Delete thread 1" }).getAttribute("aria-expanded")).toBe("false");
+    expect(s.onChange).not.toHaveBeenCalled();
+  });
+
   it("keeps a thread with an open delete confirmation listed when a filter would now hide it", () => {
     const s = setup([web("cmt-aaaaaa", "one")]);
     fireEvent.click(screen.getByRole("button", { name: "Delete thread 1" }));
