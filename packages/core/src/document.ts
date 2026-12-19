@@ -175,7 +175,7 @@ export function stampImpossibleDates(comments: Comment[], now: number = Date.now
 /** Canonical field order for a serialized comment. A round-trip through a shared map loses
  *  the original key order, so the canonical projection must re-impose one or the JSON bytes
  *  differ between peers. Matches the Comment interface declaration order. */
-const COMMENT_KEY_ORDER: (keyof Comment)[] = ["id", "parentId", "anchor", "text", "author", "date", "resolved", "may_resolve", "question", "selected", "agent", "mentions"];
+const COMMENT_KEY_ORDER: (keyof Comment)[] = ["id", "parentId", "anchor", "text", "author", "date", "resolved", "may_resolve", "question", "selected", "agent", "target", "mentions"];
 
 /** A comment with its fields in canonical order (known keys in {@link COMMENT_KEY_ORDER}, then any
  *  unknown keys sorted; undefined fields dropped) — the form the canonical serializer writes, and

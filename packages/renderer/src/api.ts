@@ -106,6 +106,11 @@ export interface DocPayload {
    *  gave). The editor shows a dismissible "may be writing the first draft" banner while the body
    *  is empty. Absent = nothing pending, which is every document a human created. */
   draftPending?: { model: string };
+  /** The agent holds the turn: the human finished theirs and the agent has not answered yet (see
+   *  `agentTurnFrom` in @inplan/core). The editor opens locked — "Agent is thinking", with "take
+   *  back control" — exactly as it is after its own Finish turn, so a reload or a reopen mid-turn
+   *  cannot put an editable page over a revision still being written. Absent = the human's turn. */
+  agentTurn?: boolean;
 }
 
 export interface SaveOptions {
@@ -322,6 +327,13 @@ export interface Api {
    *  belongs to, character for character: the editor ignores a change stamped with any other
    *  path, as one meant for a document it has left. */
   onExternalChange(cb: (payload: DocPayload) => void): () => void;
+  /** Review documents (`*.review.html`): where to show the page the document's source points at.
+   *  `viewerOrigin` names the origin of a RadioWright viewer, which is what lets the editor pick
+   *  elements; without it the page is framed as is and can only be viewed. Null: this host cannot
+   *  show that source. `fallbackUrl` is the source shown as is, which the review view offers as "open
+   *  without comments" when the page does not load through `url` (a desktop proxy that could not reach
+   *  it). Optional: a host without it frames http(s) sources, view only. */
+  reviewPage?(src: string): Promise<{ url: string; viewerOrigin?: string; fallbackUrl?: string } | null>;
   /** The agent signalled it thinks the plan is ready. */
   onAgentDone(cb: () => void): () => void;
   /** The agent re-engaged this round (revised the doc or re-attached) — clear "thinking". */

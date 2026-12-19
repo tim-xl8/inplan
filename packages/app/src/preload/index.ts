@@ -154,6 +154,7 @@ const api: Api = {
     return () => ipcRenderer.removeListener("doc:proposal", h);
   },
   openDoc: (target: string) => ipcRenderer.invoke("doc:open", target),
+  reviewPage: (src: string) => ipcRenderer.invoke("review:page", src) as Promise<{ url: string; viewerOrigin?: string; fallbackUrl?: string } | null>,
   newDoc: {
     pickPath: (suggestedName: string) => ipcRenderer.invoke("newdoc:pick", suggestedName) as Promise<string | null>,
     create: (path: string, content: string) => ipcRenderer.invoke("newdoc:create", path, content) as Promise<{ status: "created" | "exists"; linkTarget: string } | null>,

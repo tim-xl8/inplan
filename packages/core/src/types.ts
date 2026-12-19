@@ -16,6 +16,26 @@ export interface Question {
   choices: Choice[];
 }
 
+/** Where on a web page a comment points (a review document's page). Stored on a document-level
+ *  comment; whether the element still exists is derived by the viewer at render time, never stored. */
+export interface WebTarget {
+  /** Lower-case tag name of the picked element. */
+  tag: string;
+  /** CSS selector that matched exactly the element when it was picked. */
+  selector: string;
+  /** The element's visible text, trimmed (about 120 chars): the fallback when the selector stops matching. */
+  text: string;
+  /** Page coordinates in the page's own (unscaled) space, and the viewport it was measured in. */
+  box: { x: number; y: number; w: number; h: number };
+  vw: number;
+  vh: number;
+  /** Child-frame key when the element is inside an iframe of the page; absent for the top frame. */
+  f?: string;
+  /** Page URL and title when the comment was made (a review document can follow links). */
+  url?: string;
+  title?: string;
+}
+
 /** A single comment / reply / answer, stored in the document's data block. */
 export interface Comment {
   /** `cmt-` + 6 base36 chars. */
@@ -44,6 +64,10 @@ export interface Comment {
    *  from what the agent reads ({@link docForAgent}) and never a wake event. Lets a human jot a note for
    *  teammates (or themselves) without summoning the agent, in instant or turn mode. */
   agent?: boolean;
+  /** Review documents: the page element this comment points at. Only on a document-level root
+   *  comment (`anchor: "doc"`, no body link), so every reader that already understands doc comments
+   *  keeps working; see {@link isWebComment}. */
+  target?: WebTarget;
   /** Emails of users @-mentioned in `text` via the composer's mention picker (not derived by
    *  re-parsing `text`). Cloud-only: hosts without an org roster (desktop) never populate this. */
   mentions?: string[];
@@ -76,4 +100,9 @@ export function isDocComment(c: Comment): boolean {
 /** A span comment is anchored to a body span via exactly one in-body link. */
 export function isSpanComment(c: Comment): boolean {
   return !isReply(c) && !isDocComment(c);
+}
+
+/** A document-level root comment that points at an element of the reviewed page. */
+export function isWebComment(c: Comment): boolean {
+  return c.parentId === undefined && c.anchor === "doc" && c.target !== undefined;
 }

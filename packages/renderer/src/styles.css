@@ -16,6 +16,10 @@
   --accent-soft: #e9f0ec;  /* pine tint */
   --danger: #a3331f;
   --amber: #9a5f23;
+  --amber-soft: #f6ecdd;   /* amber tint (notices, take back control) */
+  --amber-line: #d9a441;
+  --amber-press: #efdcb8;
+  --amber-ink: #7a4b00;    /* text on the amber tint: 6.3:1 (5.5:1 pressed) */
   /* Comment highlight + click-flash (override in a theme). The flash animations below
      fade --anchor-flash → --anchor (anchored) and --doc-flash → transparent (doc-level). */
   --anchor: #f6eccb;       /* anchored-comment highlight */
@@ -201,6 +205,11 @@ body {
 .ap-iconbtn-fallback { font-size: 13px; font-weight: 600; line-height: 1; }
 .ap-iconbtn .ap-dirty { position: absolute; top: 2px; right: 2px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); border: 1.5px solid var(--bg); }
 .ap-iconbtn--primary { width: auto; gap: 6px; font-weight: 500; }
+/* A text-labelled button with the icon buttons' look: auto width, 28px minimum hit area. */
+.ap-textbtn { display: inline-flex; align-items: center; justify-content: center; min-height: 28px; min-width: 28px; padding: 4px 10px; border: 1px solid var(--line-strong); background: var(--bg); border-radius: 7px; color: var(--fg); font: inherit; font-size: 13px; cursor: pointer; transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease; }
+.ap-textbtn:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.ap-textbtn:disabled { opacity: 0.4; cursor: default; }
+.ap-textbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Scoped to beat the more-specific `.ap-topbar > button` rule above (the primary is a
    direct child of the bar), so the accent fill + light text always win. */
 .ap-topbar > button.ap-iconbtn--primary { height: 30px; padding: 0 14px; background: var(--accent); border: 1px solid var(--accent); color: #fbfaf6; border-radius: 7px; }
@@ -214,9 +223,9 @@ body {
 
 /* banner */
 .ap-banner { background: var(--accent-soft); border-bottom: 1px solid var(--line); padding: 9px 14px; display: flex; gap: 10px; align-items: center; }
-.ap-banner-reload { background: #f6ecdd; }
+.ap-banner-reload { background: var(--amber-soft); }
 /* Archived/read-only doc notice — muted amber, no action (view + download only). */
-.ap-banner--readonly { background: #f6ecdd; color: var(--amber); font-size: 13px; }
+.ap-banner--readonly { background: var(--amber-soft); color: var(--amber); font-size: 13px; }
 
 /* main layout */
 .ap-main { flex: 1; display: flex; min-height: 0; position: relative; }
@@ -267,6 +276,7 @@ body {
 /* draggable vertical splitter between panes */
 .ap-vsplit { flex: 0 0 6px; cursor: col-resize; background: var(--line); }
 .ap-vsplit:hover, .ap-vsplit:active { background: var(--accent); }
+.ap-vsplit--overlay { position: absolute; inset: 0 auto 0 0; width: 6px; z-index: 1; background: transparent; }
 .ap-pane:last-child { border-right: 0; }
 .ap-source { flex: 1; overflow: auto; }
 .ap-src-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); background: var(--bg); flex: 0 0 auto; }
@@ -586,9 +596,69 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outlin
 .ap-agentmsg-text .ap-md-strong { font-weight: 600; color: var(--fg); }
 .ap-agentmsg-text .ap-md-code { font-family: inherit; background: var(--accent-soft); border-radius: 4px; padding: 0 3px; }
 /* "Agent is thinking …" indicator: fixed-width dots so the animation never
-   shifts neighbouring content, and a take-back button revealed only on hover. */
+   shifts neighbouring content. The take-back button is always shown at full strength: it is the only
+   way out of a stuck lock, so it must be seen, reachable by keyboard and touch, and never clickable
+   while invisible. (A faded button only reaches AA contrast at ~0.85 opacity, too close to full to read as quiet.) */
 .ap-thinking { display: inline-flex; align-items: baseline; gap: 8px; cursor: default; }
 .ap-dots { display: inline-block; width: 2.5em; text-align: left; }
-.ap-takeback { display: none; font-size: 12px; padding: 1px 8px; border: 1px solid #d9a441; background: #f6ecdd; color: #7a4b00; border-radius: 5px; cursor: pointer; }
-.ap-thinking:hover .ap-takeback { display: inline-block; }
-.ap-takeback:hover { background: #efdcb8; }
+.ap-takeback { display: inline-block; min-height: 24px; font-size: 12px; padding: 1px 8px; border: 1px solid var(--amber-line); background: var(--amber-soft); color: var(--amber-ink); border-radius: 5px; cursor: pointer; }
+.ap-takeback:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ap-takeback:hover { background: var(--amber-press); }
+
+/* Review documents: the reviewed page beside a rail of comments pinned to its elements. */
+.ap-review-window {
+  display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--bg); color: var(--fg);
+  /* Keep these in sync with the injected picker, which runs in a separate document. */
+  --review-pin: var(--accent);           /* #1f5c4d in the picker */
+  --review-pin-active: var(--review-amber); /* #b45309 in the picker: highlighted, not an error */
+  --review-amber: #b45309;
+  --review-pin-text: #fff;
+}
+.ap-review-window .ap-review-bar { flex-wrap: wrap; gap: 8px 12px; padding: 8px 12px; }
+.ap-review-window .ap-textbtn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.ap-review-window .ap-textbtn.ap-review-delete { color: var(--danger); border-color: var(--danger); }
+.ap-review-window .ap-textbtn.ap-review-delete:hover:not(:disabled) { background: var(--danger); color: var(--bg); }
+.ap-review-filter { min-height: 28px; padding: 3px 10px; font: inherit; font-size: 12px; color: var(--fg); }
+.ap-review-rail:focus { outline: none; }
+.ap-review-window :is(button, input, textarea):focus-visible, .ap-review-thinking button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ap-review-hint { font-size: 12px; color: var(--muted); }
+.ap-review-spacer { flex: 1; }
+.ap-review-main { flex: 1; display: flex; min-height: 0; }
+.ap-review-page { flex: 1; position: relative; min-width: 0; }
+.ap-review-page iframe { width: 100%; height: 100%; border: 0; display: block; background: var(--bg); }
+.ap-review-note { position: absolute; z-index: 1; left: 8px; right: 8px; bottom: 8px; margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; overflow-wrap: anywhere; }
+.ap-review-fail { border-color: var(--danger); }
+/* Save status above the review window: a failure takes a row (it needs an answer), an unfinished save is a small
+   marker that does not move the page. */
+.ap-review-note.ap-review-savebar { position: static; margin: 0; border-radius: 0; border-width: 0 0 1px; flex: none; }
+.ap-review-unsaved { position: fixed; z-index: 10; left: 12px; bottom: 10px; padding: 2px 9px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--bg); color: var(--muted); font-size: 12px; box-shadow: var(--shadow-sm); pointer-events: none; }
+.ap-review-rail { flex: 0 0 clamp(190px, 36%, 340px); min-width: 0; overflow-y: auto; background: var(--paper); border-left: 1px solid var(--line); padding: 8px; }
+.ap-review-card { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 8px; }
+.ap-review-card.active { border-color: var(--accent); }
+.ap-review-card.dangling { border-style: dashed; }
+.ap-review-card.resolved { color: var(--muted); }
+.ap-review-thread-head { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; background: none; border: 0; border-radius: 5px; padding: 2px 3px; text-align: left; cursor: pointer; font: inherit; color: inherit; }
+.ap-review-thread-head:hover { background: var(--accent-soft); }
+.ap-review-n { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 2px; border-radius: 999px; background: var(--review-pin); color: var(--review-pin-text); font-size: 11px; font-weight: 600; flex: none; }
+.ap-review-card.active .ap-review-n { background: var(--review-pin-active); }
+.ap-review-target { min-width: 0; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-review-badge { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--paper); border: 1px solid var(--line); color: var(--muted); }
+.ap-review-text { margin: 6px 0 0; font-size: 13px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ap-review-reply { padding-left: 12px; border-left: 2px solid var(--line); }
+.ap-review-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.ap-review-reply-form { flex-wrap: nowrap; }
+.ap-review-actions :is(input, textarea) { flex: 1; min-width: 0; }
+.ap-review-reply-form textarea { resize: vertical; min-height: 28px; box-sizing: border-box; font: inherit; font-size: 13px; }
+.ap-review-confirm { margin-top: 8px; padding: 6px; border: 1px solid var(--danger); border-radius: 6px; font-size: 12px; }
+.ap-review-confirm p { margin: 0; }
+.ap-review-draft textarea { width: 100%; min-height: 64px; box-sizing: border-box; margin-top: 6px; }
+.ap-review-empty { margin: 12px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.ap-review-loading { display: flex; align-items: center; gap: 8px; }
+.ap-review-thinking { flex: none; padding: 4px 12px; border-bottom: 1px solid var(--line); font-size: 12px; }
+@media (max-width: 520px) {
+  .ap-review-main { flex-direction: column; }
+  .ap-review-rail { flex-basis: 42%; border-left: 0; border-top: 1px solid var(--line); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ap-review-loading .ap-spinner-sm { animation: none; }
+}

@@ -40,7 +40,16 @@ afterEach(cleanup);
 const paneBtn = (n: 1 | 2 | 3) => screen.getByRole("button", { name: `${n} pane${n > 1 ? "s" : ""}` });
 
 describe("App panes / tabs / zoom (memory-backed)", () => {
-  it("defaults to 2 panes: preview + the Comments rail", async () => {
+  it("first run (nothing stored) opens preview only, with no Comments rail or tabs", async () => {
+    const { App } = await import("../src/App");
+    render(<App />);
+    await waitFor(() => expect(document.body.textContent).toContain("Body text here."));
+    expect(screen.queryByText(/No comments\./)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Source" })).toBeNull();
+  });
+
+  it("2 panes (stored): preview + the Comments rail", async () => {
+    localStorage.setItem("ap-layout", JSON.stringify({ panes: 2 }));
     const { App } = await import("../src/App");
     render(<App />);
     await waitFor(() => expect(document.body.textContent).toContain("Body text here."));
@@ -84,6 +93,25 @@ describe("App panes / tabs / zoom (memory-backed)", () => {
     expect(document.querySelector(".ap-rail")).toBeNull();
   });
 
+  it("the overlaid comments rail can be resized by dragging its left edge, and the width persists", async () => {
+    mount('# Plan\n\n[Body text here.](#cmt-abc123)\n\n<!--inplan v1\n[{"id":"cmt-abc123","author":"Agent","date":"2026-01-01T00:00:00Z","resolved":false,"text":"Review this sentence."}]\n-->\n');
+    const { App } = await import("../src/App");
+    render(<App />);
+    await screen.findByRole("heading", { name: "Plan" });
+    fireEvent.click(paneBtn(1));
+    fireEvent.click(document.querySelector('.ap-rendered [data-cmt="cmt-abc123"]')!);
+    await screen.findByText("Review this sentence.");
+    const rail = document.querySelector(".ap-rail--overlay") as HTMLElement;
+    const grip = rail.querySelector(".ap-vsplit--overlay") as HTMLElement;
+    expect(grip).toBeTruthy();
+    expect(rail.style.width).toBe("380px");
+    fireEvent.mouseDown(grip, { clientX: 500 });
+    fireEvent.mouseMove(document, { clientX: 400 }); // drag left 100px => wider
+    fireEvent.mouseUp(document);
+    expect(rail.style.width).toBe("480px");
+    await waitFor(() => expect(JSON.parse(localStorage.getItem("ap-layout")!).cmtW).toBe(480));
+  });
+
   it("opens the single-pane overlay when a document loads with a comment deep link", async () => {
     const content = '# Plan\n\nBody.\n\n<!--inplan v1\n[{"id":"cmt-abc123","author":"Agent","date":"2026-01-01T00:00:00Z","anchor":"doc","resolved":true,"text":"Linked comment."}]\n-->\n';
     const { api } = createMemoryApi({ content });
@@ -111,6 +139,7 @@ describe("App panes / tabs / zoom (memory-backed)", () => {
   });
 
   it("right-pane tab switches Comments -> Source in 2-pane mode", async () => {
+    localStorage.setItem("ap-layout", JSON.stringify({ panes: 2 }));
     const { App } = await import("../src/App");
     render(<App />);
     await waitFor(() => expect(document.body.textContent).toContain("Body text here."));

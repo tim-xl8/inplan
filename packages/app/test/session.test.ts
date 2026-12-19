@@ -266,6 +266,101 @@ describe("Session.complete clears the unsaved flag", () => {
   });
 });
 
+describe("Session.load reports a turn the agent still holds", () => {
+  // Reopening the document (or the window reloading) after Finish turn must open locked, as the
+  // editor that handed the turn over is, rather than editable while the agent is still writing.
+  const log = (actor: "user" | "agent", type: string, payload?: unknown): void => {
+    appendLog(session.paths.logPath, { actor, type, ...(payload !== undefined ? { payload } : {}) });
+  };
+
+  it("flags it after the human's Finish turn, and still after the window closed", async () => {
+    log("agent", LogEventType.AgentRevised);
+    log("user", LogEventType.TurnEnded, { bytes: 40 });
+    expect((await session.load()).agentTurn).toBe(true);
+    log("user", LogEventType.SessionClosed, { reason: "window_closed" });
+    expect((await session.load()).agentTurn).toBe(true);
+  });
+
+  it("drops it once the agent answers or the human takes back control", async () => {
+    log("user", LogEventType.TurnEnded, { bytes: 40 });
+    log("agent", LogEventType.AgentRevised);
+    expect((await session.load()).agentTurn).toBeUndefined();
+    log("user", LogEventType.TurnEnded, { bytes: 41 });
+    log("user", LogEventType.HumanReclaimed);
+    expect((await session.load()).agentTurn).toBeUndefined();
+  });
+
+  it("is absent on a document whose turn was never handed over", async () => {
+    expect((await session.load()).agentTurn).toBeUndefined();
+  });
+});
+
+describe("Session.load attaches both flags on every return path", () => {
+  const log = (actor: "user" | "agent", type: string, payload?: unknown): void => {
+    appendLog(session.paths.logPath, { actor, type, ...(payload !== undefined ? { payload } : {}) });
+  };
+  const CANON = "# Plan\n\nan older accepted base.\n";
+
+  it("carries neither key, rather than undefined or false ones, when neither applies", async () => {
+    const payload = await session.load();
+    expect(Object.keys(payload).sort()).toEqual(["content", "path"]);
+  });
+
+  it("carries draftPending and agentTurn together when an agent drafts a document after the human's turn", async () => {
+    // The human's Finish turn, then the agent creating the document logs draft_pending: the first
+    // draft is still to come AND the agent holds the turn. (A turn_ended AFTER draft_pending retires
+    // the banner, so that order yields agentTurn alone.)
+    log("user", LogEventType.TurnEnded, { bytes: 40 });
+    log("agent", LogEventType.DraftPending, { model: "Opus 5.5" });
+    const payload = await session.load();
+    expect(payload.draftPending).toEqual({ model: "Opus 5.5" });
+    expect(payload.agentTurn).toBe(true);
+
+    log("agent", LogEventType.DocumentEdited, { bytes: 20 });
+    const after = await session.load();
+    expect(after.draftPending).toBeUndefined();
+    expect(after.agentTurn).toBeUndefined();
+  });
+
+  it("a draft banner alone does not claim the agent holds the turn", async () => {
+    log("agent", LogEventType.DraftPending, { model: "Opus 5.5" });
+    const payload = await session.load();
+    expect(payload.draftPending).toEqual({ model: "Opus 5.5" });
+    expect("agentTurn" in payload).toBe(false);
+  });
+
+  describe("with the human's turn handed over", () => {
+    beforeEach(() => log("user", LogEventType.TurnEnded, { bytes: 40 }));
+
+    it("no canonical yet (the seed branch)", async () => {
+      expect((await session.load()).agentTurn).toBe(true);
+    });
+
+    it("a canonical and no pending proposal (the working file is served)", async () => {
+      writeFileSync(session.paths.canonicalPath, CANON);
+      const payload = await session.load();
+      expect(payload.content).toBe("# Plan\n\nACCEPTED body.\n");
+      expect(payload.agentTurn).toBe(true);
+    });
+
+    it("a working file that IS the pending proposal (the canonical is served)", async () => {
+      writeFileSync(session.paths.canonicalPath, CANON);
+      vi.spyOn(session, "pendingProposal").mockResolvedValue({ id: "p1", content: "# Plan\n\nACCEPTED body.\n" });
+      const payload = await session.load();
+      expect(payload.content).toBe(CANON);
+      expect(payload.agentTurn).toBe(true);
+    });
+
+    it("a failed proposal lookup (falls back to the working file)", async () => {
+      writeFileSync(session.paths.canonicalPath, CANON);
+      vi.spyOn(session, "pendingProposal").mockRejectedValue(new Error("rows lock timeout"));
+      const payload = await session.load();
+      expect(payload.content).toBe("# Plan\n\nACCEPTED body.\n");
+      expect(payload.agentTurn).toBe(true);
+    });
+  });
+});
+
 describe("Session.load reports a first draft the agent has yet to write", () => {
   // `inplan open` logs DraftPending when an agent creates the document; the editor shows a
   // dismissible "may be writing the first draft" banner for as long as that is still true.

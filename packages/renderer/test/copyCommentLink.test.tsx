@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { storeTwoPaneLayout } from "./twoPaneLayout";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "../src/App";
 import { setHostApi, type DocPayload } from "../src/api";
 import { createMemoryApi } from "../src/memoryApi";
+
+beforeEach(storeTwoPaneLayout); // these tests use the docked Comments rail
 
 const DOC = '# Plan\n\nBody text.\n\n<!--inplan v1\n[' +
   '{"id":"cmt-a","anchor":"doc","text":"hello","author":"m","date":"2026-01-01T00:00:00Z","resolved":false},' +

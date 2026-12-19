@@ -16,6 +16,7 @@ import { LogEventType } from "@inplan/core";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { forwardRef, useImperativeHandle } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { storeTwoPaneLayout } from "./twoPaneLayout";
 import { createMemoryApi, type MemoryAgent } from "../src/memoryApi";
 import { INSTANT_TEST_MODE } from "./testModes";
 
@@ -41,6 +42,7 @@ function mount(content: string) {
   // App persists cadence/panes to localStorage; clear it so each test boots into
   // the default Turn mode rather than inheriting a prior test's Instant mode.
   localStorage.clear();
+  storeTwoPaneLayout(); // these tests use the docked Comments rail
   document.body.innerHTML = '<div id="root"></div>';
   const session = createMemoryApi({ content });
   session.api.extraModes = [INSTANT_TEST_MODE]; // inject instant (open-core ships turn-only)

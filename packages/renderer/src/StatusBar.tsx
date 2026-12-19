@@ -2,14 +2,15 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useT } from "./i18n";
+import { AgentThinking } from "./AgentThinking";
 import { RelativeTime } from "./RelativeTime";
 import { renderInline } from "./inlineMarkup";
 
 /**
  * Bottom status bar. While the agent holds the turn it animates "Agent is
- * thinking …" with fixed-width dots; hovering the indicator reveals a "take back
- * control" button (the stuck-lock escape) when `canTakeBack` — the reveal itself
- * is CSS (`.ap-thinking:hover .ap-takeback`), so the button is always in the DOM.
+ * thinking …" with fixed-width dots, followed by a "take back control" button (the
+ * stuck-lock escape) when `canTakeBack`. The button is always visible at full strength,
+ * so a stuck lock has an escape that keyboard, touch and mouse users can all see.
  *
  * When the agent has relayed notes (`inplan message`), the latest is shown as a
  * clickable chip; clicking opens a scrollable popup with the full session history.
@@ -32,7 +33,6 @@ export function StatusBar({
   onTakeBack: () => void;
 }): JSX.Element {
   const t = useT();
-  const [dots, setDots] = useState(".");
   // The window has two internal modes: "auto" tracks the turn (open while the agent holds it,
   // closed on the user's turn); "closed" stays shut. Opening it manually flips back to auto.
   const [mode, setMode] = useState<"auto" | "closed">("auto");
@@ -40,12 +40,6 @@ export function StatusBar({
   const msgRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const prevThinking = useRef(agentThinking);
-
-  useEffect(() => {
-    if (!agentThinking) return;
-    const id = setInterval(() => setDots((d) => (d.length >= 3 ? "." : d + " .")), 500);
-    return () => clearInterval(id);
-  }, [agentThinking]);
 
   // Close the messages popup on any outside click (an explicit dismiss → "closed" mode, so it
   // won't auto-reopen until the user opens it again).
@@ -85,14 +79,7 @@ export function StatusBar({
       </span>
       <span className="ap-status-sep" aria-hidden="true">|</span>
       {agentThinking ? (
-        <span className="ap-thinking" title={t("status.thinkingTitle")}>
-          {t("status.thinking")} <span className="ap-dots">{dots}</span>
-          {canTakeBack && (
-            <button className="ap-takeback" onClick={onTakeBack} title={t("status.takeBackTitle")}>
-              {t("status.takeBack")}
-            </button>
-          )}
-        </span>
+        <AgentThinking canTakeBack={canTakeBack} onTakeBack={onTakeBack} />
       ) : (
         <span className="ap-status-msg">{status || t("status.ready")}</span>
       )}

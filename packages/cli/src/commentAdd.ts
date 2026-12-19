@@ -13,7 +13,7 @@
 // very next `wait` call evaluates and applies whatever is on disk exactly as it would an agent
 // hand-edit, so this only needs to produce a correctly-shaped, integrity-clean document.
 
-import { checkIntegrity, genId, parse, serialize, type Choice, type Comment, type ParsedDocument, type Question } from "@inplan/core";
+import { checkIntegrity, genId, isWebTarget, parse, serialize, type Choice, type Comment, type ParsedDocument, type Question, type WebTarget } from "@inplan/core";
 
 export class AddCommentError extends Error {}
 
@@ -28,6 +28,10 @@ export interface AddCommentInput {
    *  appear exactly once in the body (a repeated substring is rejected as ambiguous rather than
    *  guessing which occurrence was meant). Mutually exclusive with `parentId`/`doc`. */
   span?: string;
+  /** Review documents: a comment about a page element. Stored as a document-level root comment that
+   *  carries this `target`. Untyped for the same reason as `question`: validated, not asserted.
+   *  Mutually exclusive with `parentId`/`doc`/`span`. */
+  webTarget?: unknown;
   /** Untyped because the caller (the CLI) only has `JSON.parse` output — validated below rather
    *  than trusted via a type assertion, so a syntactically-valid but wrong-shaped `--question`
    *  (`{}`, `"foo"`, a `choices` missing `label`) is rejected instead of getting written into the
@@ -73,13 +77,18 @@ function placeSpanLink(body: string, span: string, id: string): string {
  *  on a usage mistake (bad parent, bad/ambiguous `--span` text, a malformed `question`, or a
  *  resulting integrity violation). */
 export function addComment(currentText: string, input: AddCommentInput): { text: string; comment: Comment } {
-  const targetCount = (input.parentId ? 1 : 0) + (input.doc ? 1 : 0) + (input.span ? 1 : 0);
+  const targetCount = (input.parentId ? 1 : 0) + (input.doc ? 1 : 0) + (input.span ? 1 : 0) + (input.webTarget !== undefined ? 1 : 0);
   if (targetCount > 1) {
-    throw new AddCommentError("comment: --parent-id, --doc, and --span are mutually exclusive");
+    throw new AddCommentError("comment: --parent-id, --doc, --span, and --web-target are mutually exclusive");
   }
   if (targetCount === 0) {
     throw new AddCommentError(
-      'comment: pass --parent-id <id> (reply), --doc (document-level), or --span "<exact body text>" (anchored to that text)',
+      'comment: pass --parent-id <id> (reply), --doc (document-level), --span "<exact body text>" (anchored to that text), or --web-target <json> (a page element)',
+    );
+  }
+  if (input.webTarget !== undefined && !isWebTarget(input.webTarget)) {
+    throw new AddCommentError(
+      'comment: --web-target must be shaped like { "tag": string, "selector": string, "text": string, "box": { "x", "y", "w", "h" }, "vw": number, "vh": number }',
     );
   }
   if (input.question !== undefined && !isQuestion(input.question)) {
@@ -95,12 +104,13 @@ export function addComment(currentText: string, input: AddCommentInput): { text:
   const now = input.now ?? (() => new Date());
   const comment: Comment = {
     id,
-    ...(input.parentId ? { parentId: input.parentId } : input.doc ? { anchor: "doc" as const } : {}),
+    ...(input.parentId ? { parentId: input.parentId } : input.doc || input.webTarget !== undefined ? { anchor: "doc" as const } : {}),
     text: input.text,
     author: input.author,
     date: now().toISOString(),
     resolved: false,
     ...(input.question ? { question: input.question } : {}),
+    ...(input.webTarget !== undefined ? { target: input.webTarget as WebTarget } : {}),
     ...(input.mayResolve ? { may_resolve: true } : {}),
   };
 
