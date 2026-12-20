@@ -35,13 +35,15 @@ const isDir = (p: string): boolean => {
 };
 
 /** The workspace `dir` belongs to: the nearest folder (itself or an ancestor) holding `.ap-plan`, else the nearest
- *  holding `.git`, else `dir` itself. Sidecar paths are relative to it. */
-export function workspaceRootFor(dir: string): string {
+ *  holding `.git`, else `dir` itself. Sidecar paths are relative to it. `stopAt` (a folder at or above `dir`) is the
+ *  highest folder looked at: nothing above it is considered, so a caller can bound the search. */
+export function workspaceRootFor(dir: string, stopAt?: string): string {
   const start = resolve(dir);
+  const top = stopAt === undefined ? null : resolve(stopAt);
   for (const marker of [".ap-plan", ".git"]) {
     for (let d = start; ; d = dirname(d)) {
       if (marker === ".ap-plan" ? isDir(join(d, marker)) : existsSync(join(d, marker))) return d;
-      if (dirname(d) === d) break;
+      if (d === top || dirname(d) === d) break;
     }
   }
   return start;

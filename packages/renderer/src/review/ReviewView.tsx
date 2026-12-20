@@ -6,13 +6,33 @@
 // editor does with threads (replies, resolve, the agent's resolve suggestion) works the same here.
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
-import type { ParsedDocument, WebTarget } from "@inplan/core";
+import type { Access, ParsedDocument, WebTarget } from "@inplan/core";
 import { addReply, addWebComment, deleteComment, setResolved } from "../docOps";
 import { createRadioWrightAdapter, type PageAdapter } from "./adapter";
 import { agentSuggestsResolve, isDangling, pagePins, visibleThreads, webThreads, type FoundBy, type WebThread } from "./pins";
 
+/** Who the review window is about: what it shows (a page's address or a file's path) and its Access mode. */
+export interface ReviewSubject {
+  /** Short, for the bar. */
+  label: string;
+  /** The full source, for the tooltip. */
+  title: string;
+  /** null: the front matter names none, so none is shown. */
+  access: Access | null;
+}
+
+/** The Access modes as the member reads them (the same words the workspace's tab menu uses). */
+export const ACCESS_LABELS: Record<Access, { name: string; hint: string }> = {
+  shared: { name: "Shared", hint: "You and the agent can both change it" },
+  agent: { name: "Agent only", hint: "The agent works; you watch and comment" },
+  user: { name: "User only", hint: "You drive; the agent can look, not act" },
+  review: { name: "Review", hint: "You comment; the agent can't change it" },
+};
+
 export interface ReviewViewProps {
   doc: ParsedDocument;
+  /** What this window is about, shown first in the bar. Absent: nothing (a legacy review document). */
+  subject?: ReviewSubject;
   /** "Name <email>" of the human, for the comments they write. */
   author: string;
   readOnly?: boolean;
@@ -176,6 +196,16 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
   return (
     <div className="ap-review-window">
       <div className="ap-review-bar" role="toolbar" aria-label="Review">
+        {props.subject && (
+          <span className="ap-review-subject-group">
+            <span className="ap-review-subject" title={props.subject.title}>{props.subject.label}</span>
+            {props.subject.access && (
+              <span className="ap-review-access" title={ACCESS_LABELS[props.subject.access].hint} aria-label={`Access: ${ACCESS_LABELS[props.subject.access].name}. ${ACCESS_LABELS[props.subject.access].hint}.`}>
+                {ACCESS_LABELS[props.subject.access].name}
+              </span>
+            )}
+          </span>
+        )}
         <button className="ap-textbtn" type="button" aria-pressed={mode && canPick} disabled={!canPick} onClick={() => setMode((m) => !m)} aria-describedby={hint ? modeHintId : undefined}>
           Comment on element
         </button>

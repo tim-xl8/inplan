@@ -6,7 +6,8 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createReviewBody, parse, readSidecarMeta, serialize, sidecarPath } from "@inplan/core";
+import { createReviewBody, parse, parseLog, readSidecarMeta, serialize, sidecarPath } from "@inplan/core";
+import { docPaths } from "@inplan/core/node";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { main } from "../src/cli";
 
@@ -27,6 +28,7 @@ describe("sidecar commands (main)", () => {
     ws = mkdtempSync(join(tmpdir(), "inplan-sidecar-cli-"));
     process.env.INPLAN_HOME = join(ws, ".home");
     process.env.INPLAN_SIDECAR_DIR = join(ws, ".sidecars");
+    process.env.INPLAN_APP_CMD = `${process.execPath} -e "0"`; // an "editor" that exits at once
     out = "";
     err = "";
     spies.push(
@@ -94,6 +96,59 @@ describe("sidecar commands (main)", () => {
     err = "";
     expect(await run("review", "--src", "dist/index.html", "--root", ws)).toBe(64);
     expect(err).toContain("--src must be an http(s) URL");
+  });
+
+  // `open` on a path that doesn't exist yet. --handoff keeps it from blocking for the human; --root is not a flag of
+  // open, so the workspace is the one holding ws/.ap-plan.
+  describe("open <file>.inplan.md", () => {
+    const logTypes = (file: string): string[] => parseLog(readFileSync(docPaths(file).logPath, "utf8")).map((e) => e.type);
+
+    it("creates a file's sidecar with its front matter; an agent (--model) opens it as agent only", async () => {
+      mkdirSync(join(ws, ".ap-plan"));
+      const file = join(ws, "docs", "a.md.inplan.md");
+      expect(await run("open", file, "--handoff", "--model", "Opus 4.8")).toBe(0);
+      expect(JSON.parse(out.trim().split("\n").at(-1)!)).toMatchObject({ status: "handed_off" });
+      expect(readSidecarMeta(readFileSync(file, "utf8"))).toMatchObject({ source: "docs/a.md", access: "agent" });
+      expect(parse(readFileSync(file, "utf8")).comments).toEqual([]);
+    });
+
+    it("a member's open (no --model) is shared", async () => {
+      mkdirSync(join(ws, ".ap-plan"));
+      const file = join(ws, "docs", "b.md.inplan.md");
+      expect(await run("open", file, "--handoff")).toBe(0);
+      expect(readSidecarMeta(readFileSync(file, "utf8"))).toMatchObject({ source: "docs/b.md", access: "shared" });
+    });
+
+    it("does not log an agent's first-draft marker for a sidecar, though it does for a plan", async () => {
+      mkdirSync(join(ws, ".ap-plan"));
+      const sidecar = join(ws, "docs", "a.md.inplan.md");
+      await run("open", sidecar, "--handoff", "--model", "Opus 4.8");
+      expect(logTypes(sidecar)).not.toContain("draft_pending");
+      expect(logTypes(sidecar)).toContain("agent_revised"); // the handoff itself was logged
+
+      const plan = join(ws, "new.plan.md");
+      await run("open", plan, "--handoff", "--model", "Opus 4.8");
+      expect(logTypes(plan)).toContain("draft_pending"); // the control: the same log does record it for a new plan
+    });
+
+    it("leaves an existing sidecar untouched, whatever it holds", async () => {
+      mkdirSync(join(ws, ".ap-plan"));
+      const file = join(ws, "docs", "c.md.inplan.md");
+      const mine = '---\nsource: "docs/c.md"\naccess: review\ncreated: 2026-01-01T00:00:00.000Z\nnote: mine\n---\n\n<!--inplan v1\n[]\n-->\n';
+      mkdirSync(join(ws, "docs"));
+      writeFileSync(file, mine);
+      expect(await run("open", file, "--handoff", "--model", "Opus 4.8")).toBe(0);
+      expect(readFileSync(file, "utf8")).toBe(mine);
+      expect(logTypes(file)).not.toContain("draft_pending");
+    });
+
+    it("refuses a web page's sidecar that does not exist yet (it needs its URL)", async () => {
+      mkdirSync(join(ws, ".ap-plan", "web"), { recursive: true });
+      const web = join(ws, ".ap-plan", "web", "url_a.com_0123456789ab.inplan.md");
+      expect(await run("open", web, "--handoff")).toBe(64);
+      expect(err).toContain("inplan review --src");
+      expect(() => readFileSync(web)).toThrow();
+    });
   });
 
   it("migrate-reviews moves legacy documents and is idempotent", async () => {

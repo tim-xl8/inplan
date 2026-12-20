@@ -30,24 +30,46 @@ const write = (rel: string, text: string) => {
 const read = (rel: string) => readFileSync(join(ws, rel), "utf8");
 
 describe("workspaceRootFor", () => {
-  // The temp folder may itself sit inside a workspace (an AgentPool sandbox keeps /workspace/.ap-plan).
-  const outsideAnyWorkspace = () => workspaceRootFor(ws) === ws;
-
+  // The temp folder may itself sit inside a workspace (an AgentPool sandbox keeps /workspace/.ap-plan), so every
+  // search here is bounded at `ws` (stopAt): nothing above it can change the answer, and nothing is skipped.
   it("finds the nearest folder with .ap-plan, even past a nearer .git", () => {
     mkdirSync(join(ws, "repo", ".git"), { recursive: true });
     mkdirSync(join(ws, "repo", "src", "deep"), { recursive: true });
     mkdirSync(join(ws, ".ap-plan"));
-    expect(workspaceRootFor(join(ws, "repo", "src", "deep"))).toBe(ws);
+    expect(workspaceRootFor(join(ws, "repo", "src", "deep"), ws)).toBe(ws);
     writeFileSync(join(ws, "repo", ".ap-plan"), "a file, not the folder");
-    expect(workspaceRootFor(join(ws, "repo"))).toBe(ws);
+    expect(workspaceRootFor(join(ws, "repo"), ws)).toBe(ws);
   });
 
-  it("else the nearest folder with .git, else the folder itself", () => {
-    if (!outsideAnyWorkspace()) return;
+  it("else the nearest folder with .git", () => {
     mkdirSync(join(ws, "repo", ".git"), { recursive: true });
     mkdirSync(join(ws, "repo", "src", "deep"), { recursive: true });
-    expect(workspaceRootFor(join(ws, "repo", "src", "deep"))).toBe(join(ws, "repo"));
-    expect(workspaceRootFor(join(ws, "other"))).toBe(join(ws, "other"));
+    expect(workspaceRootFor(join(ws, "repo", "src", "deep"), ws)).toBe(join(ws, "repo"));
+    expect(workspaceRootFor(join(ws, "repo"), ws)).toBe(join(ws, "repo"));
+    // A .git file (a worktree or submodule) counts like a folder.
+    mkdirSync(join(ws, "tree", "sub"), { recursive: true });
+    writeFileSync(join(ws, "tree", ".git"), "gitdir: ../elsewhere");
+    expect(workspaceRootFor(join(ws, "tree", "sub"), ws)).toBe(join(ws, "tree"));
+  });
+
+  it("else the folder itself", () => {
+    mkdirSync(join(ws, "other", "src"), { recursive: true });
+    expect(workspaceRootFor(join(ws, "other", "src"), ws)).toBe(join(ws, "other", "src"));
+    expect(workspaceRootFor(join(ws, "other"), ws)).toBe(join(ws, "other"));
+    expect(workspaceRootFor(ws, ws)).toBe(ws);
+  });
+
+  it("looks at the boundary itself and nothing above it", () => {
+    mkdirSync(join(ws, "a", "b"), { recursive: true });
+    mkdirSync(join(ws, ".ap-plan"));
+    mkdirSync(join(ws, "a", ".git"));
+    // The boundary is ws/a: ws/.ap-plan is above it, so the .git inside the boundary wins...
+    expect(workspaceRootFor(join(ws, "a", "b"), join(ws, "a"))).toBe(join(ws, "a"));
+    // ...and with nothing inside the boundary there is nothing to find: the folder itself, not ws.
+    mkdirSync(join(ws, "c", "d"), { recursive: true });
+    expect(workspaceRootFor(join(ws, "c", "d"), join(ws, "c"))).toBe(join(ws, "c", "d"));
+    // Without a boundary the search is unchanged: it climbs to ws/.ap-plan.
+    expect(workspaceRootFor(join(ws, "c", "d"))).toBe(ws);
   });
 });
 
@@ -185,6 +207,53 @@ describe("inplan migrate-reviews", () => {
     expect(again.filter((r) => r.status !== "error").every((r) => r.status === "unchanged" && r.added === 0)).toBe(true);
     expect(read(sidecarPath({ kind: "url", url })!)).toBe(web);
     expect(read("docs/notes.md.inplan.md")).toBe(notes);
+  });
+
+  // Data safety: a re-run must never clobber a sidecar a person has edited by hand.
+  describe("a sidecar that already exists", () => {
+    const legacy = ".ap-plan/reviews/web-a-com-0123456789abcdef.review.html";
+    const target = () => sidecarPath({ kind: "url", url })!;
+
+    it.each([
+      ["a broken comment block", "---\nsource: x\n---\n<!--inplan v1\n{oops\n-->"],
+      ["an unterminated comment block", `---\nsource: ${JSON.stringify(url)}\n---\n\n<!--inplan v1\n[{"id":"cmt-x`],
+      ["comments that are not a list", `---\nsource: ${JSON.stringify(url)}\n---\n\n<!--inplan v1\n{"id":"cmt-aaaaaa"}\n-->\n`],
+    ])("is reported and left byte for byte when it has %s", (_name, garbage) => {
+      seed();
+      write(target(), garbage);
+      const results = migrateReviews(ws, [legacy]);
+      expect(results).toHaveLength(1);
+      expect(results[0]).toMatchObject({ from: legacy, status: "error", message: expect.any(String) });
+      expect(results[0]!.message).not.toBe("");
+      expect(read(target())).toBe(garbage);
+    });
+
+    it("stays byte for byte, and is reported unchanged, when every comment is there and its front matter was edited by hand", () => {
+      seed();
+      migrateReviews(ws, [legacy]);
+      const made = read(target());
+      const edited = made.replace(/access: .*\n/, "access: shared   # mine, not review\n").replace("---\n", "---\nnote:   kept, with   odd spacing\n");
+      expect(edited).not.toBe(made);
+      write(target(), edited);
+      expect(migrateReviews(ws, [legacy])).toEqual([{ from: legacy, to: target(), status: "unchanged", added: 0 }]);
+      expect(read(target())).toBe(edited);
+      expect(readSidecarMeta(read(target())).access).toBe("shared");
+    });
+
+    it("keeps the person's own comments and front matter when it adds the ones it lacks", () => {
+      seed();
+      migrateReviews(ws, [legacy]);
+      const mine = comment("cmt-mine01", "2026-12-06T00:00:00.000Z");
+      const text = read(target());
+      const doc = parse(text);
+      const edited = serialize({ ...doc, comments: [mine, ...doc.comments.filter((c) => c.id !== "cmt-web002")] }).replace(/access: .*\n/, "access: user\n");
+      write(target(), edited);
+      const [r] = migrateReviews(ws, [legacy]);
+      expect(r).toMatchObject({ status: "merged", added: 1 });
+      const after = read(target());
+      expect(parse(after).comments.map((c) => c.id).sort()).toEqual(["cmt-mine01", "cmt-web001", "cmt-web002"]);
+      expect(readSidecarMeta(after).access).toBe("user");
+    });
   });
 
   it("adds a comment made in a legacy document after the first migration", () => {
