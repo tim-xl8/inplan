@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+/// <reference lib="dom" />
+// (ViewerPlugin.render takes an HTMLElement; core otherwise compiles without the DOM lib.)
 //
 // The inplan workspace: the panel that holds every open resource as a tab (plan.md, Markdown, images, web pages,
 // Office files, Google documents, the live browser). This file is the contract the pieces are built against:
@@ -59,6 +61,11 @@ export interface TabContext {
   setTitle(title: string): void;
   /** The member started commenting (the shell then shows the toolbar). */
   startedCommenting(): void;
+  // ----- additions for the shell (additive; the shell provides them) -----
+  /** Report how many comments the tab has; the toolbar shows it. */
+  setCommentCount(count: number): void;
+  /** Called after `zoom` or `tab` changed (both are live getters on this object); dispose to stop listening. */
+  onChange(listener: () => void): Disposable;
 }
 
 export interface Disposable { dispose(): void }
@@ -76,6 +83,11 @@ export interface ViewerPlugin {
   access?: readonly Access[];
   /** A small icon: an SVG string, or a URL (favicon). */
   icon?(location: ResourceLocation): string;
+  // ----- additions for the shell (additive, optional) -----
+  /** Open the plugin's comment panel (the toolbar's comment count). Absent = the count is not a button. */
+  openComments?(ctx: TabContext): void;
+  /** Find text in the tab (the toolbar's Find). Absent = the shell searches its own document with window.find. */
+  find?(query: string, ctx: TabContext): void;
 }
 
 /**

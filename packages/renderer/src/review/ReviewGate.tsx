@@ -4,7 +4,7 @@
 // (`*.inplan.md`) gets the page review view; anything else gets `children`, the Markdown editor, untouched.
 
 import { useCallback, useEffect, useRef, useState, type JSX, type ReactNode } from "react";
-import { LogEventType, isReviewPath, isSidecarPath, parse, readReviewSource, readSidecarMeta, serialize, type ParsedDocument } from "@inplan/core";
+import { LogEventType, WEB_SIDECAR_DIR, isReviewPath, isSidecarPath, parse, readReviewSource, readSidecarMeta, serialize, type ParsedDocument } from "@inplan/core";
 import { hostApi, type Api, type DocPayload, type ProfileState } from "../api";
 import { ReviewView, type ReviewSubject } from "./ReviewView";
 
@@ -43,6 +43,12 @@ type PageResult = { src: string; attempt: number } & ({ page: Page } | { error: 
 
 const isUrl = (src: string): boolean => /^https?:/i.test(src);
 const baseName = (path: string): string => path.replace(/\\/g, "/").split("/").pop() || path;
+
+/** A web page's sidecar: under the workspace's .ap-plan/web/ (the path may be absolute or workspace-relative). */
+function isWebSidecar(path: string): boolean {
+  const p = path.replace(/\\/g, "/");
+  return p.startsWith(WEB_SIDECAR_DIR + "/") || p.includes("/" + WEB_SIDECAR_DIR + "/");
+}
 
 /** What the review header says it is about: the sidecar's source (a page's address, or a file's workspace path) and
  *  the Access mode in its front matter. Nothing for a legacy review document, which has neither. */
@@ -116,9 +122,12 @@ function ReviewApp({ payload }: { payload: DocPayload }): JSX.Element {
   const current = result?.src === src && result.attempt === attempt ? result : null;
   const page = current && "page" in current ? current.page : null;
   // No address: for a web page's sidecar, the front matter's `source:` is the thing to fix, and Retry can't.
-  const noSource = isSidecarPath(payload.path)
-    ? `This page's comments have no usable address. Edit source: in the front matter of ${baseName(payload.path)} to an http(s) URL, then reopen it.`
-    : "This review has no source. Set a source and reopen the review.";
+  // A web page's sidecar lives under .ap-plan/web/; any other sidecar sits beside its file and names that file.
+  const sidecarName = baseName(payload.path);
+  const noSource = !isSidecarPath(payload.path) ? "This review has no source. Set a source and reopen the review."
+    : isWebSidecar(payload.path)
+      ? `This page's comments have no usable address. Edit source: in the front matter of ${sidecarName} to an http(s) URL, then reopen it.`
+      : `This file's comments have no usable source. Set source: in the front matter of ${sidecarName} to the file's workspace path, then reopen it.`;
   const pageStatus = !src ? { error: noSource }
     : current && "error" in current ? { error: current.error, ...(current.retry ? { retry: () => setAttempt((n) => n + 1) } : {}) }
     : !page ? "loading" as const : undefined;

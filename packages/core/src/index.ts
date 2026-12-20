@@ -15,3 +15,4 @@ export * from "./workspace/contract";
 export * from "./workspace/sha256";
 export * from "./workspace/sidecar";
 export * from "./workspace/legacyReview";
+export * from "./workspace/registry";

@@ -103,6 +103,14 @@ describe("ReviewGate", () => {
       expect(await alert()).toMatch(/have no usable address\. Edit source:/);
     });
 
+    it("tells a file's sidecar with no source to set source: to the file's workspace path, not to a URL", async () => {
+      // A file's sidecar falls back to the file beside it; only one with no file name left has no source at all.
+      const missing = createSidecar({ kind: "file", path: "docs/a.docx" }, { created }).replace(/source: .*\n/, "");
+      open(missing, "/w/docs/.inplan.md");
+      expect(await alert()).toBe("This file's comments have no usable source. Set source: in the front matter of .inplan.md to the file's workspace path, then reopen it.");
+      expect(retryButtons()).toHaveLength(0);
+    });
+
     it("keeps the legacy wording for a review document with no source", async () => {
       open("# nothing\n\n<!--inplan v1\n[]\n-->\n", "/w/reviews/a.review.html");
       expect(await alert()).toBe("This review has no source. Set a source and reopen the review.");
@@ -132,9 +140,11 @@ describe("ReviewGate", () => {
       const text = createSidecar({ kind: "file", path: "docs/a.docx" }, { created }).replace(/access: .*\n/, `access: ${mode}\n`);
       open(text, "/w/docs/a.docx.inplan.md");
       await waitFor(() => expect(badge()).toBeTruthy());
-      expect(badge()!.textContent).toBe(name);
+      // The meaning is in the badge's text (hidden parts for screen readers), not only in a hover title.
+      expect(badge()!.getAttribute("role")).toBe("note");
+      expect(badge()!.textContent).toBe(`Access: ${name}. ${hint}.`);
+      expect([...badge()!.querySelectorAll(".ap-visually-hidden")].map((n) => n.textContent)).toEqual(["Access: ", `. ${hint}.`]);
       expect(badge()!.getAttribute("title")).toBe(hint);
-      expect(badge()!.getAttribute("aria-label")).toBe(`Access: ${name}. ${hint}.`);
     });
 
     it("names a file by its workspace path and a page by its address, with the full source on hover", async () => {
@@ -149,7 +159,7 @@ describe("ReviewGate", () => {
       expect(subject()!.textContent).toBe("localhost:8000/settings/profile");
       expect(subject()!.getAttribute("title")).toBe(readSidecarMeta(page).source); // the source as the sidecar keeps it
       expect(subject()!.getAttribute("title")).toContain("http://localhost:8000/settings/profile?tab=2");
-      expect(badge()!.textContent).toBe("Agent only"); // an agent made it
+      expect(badge()!.textContent).toBe("Access: Agent only. The agent works; you watch and comment."); // an agent made it
     });
 
     it("shows no Access when the front matter names none or an unknown one, and nothing for a legacy review document", async () => {

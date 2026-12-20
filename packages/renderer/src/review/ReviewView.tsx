@@ -200,8 +200,10 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
           <span className="ap-review-subject-group">
             <span className="ap-review-subject" title={props.subject.title}>{props.subject.label}</span>
             {props.subject.access && (
-              <span className="ap-review-access" title={ACCESS_LABELS[props.subject.access].hint} aria-label={`Access: ${ACCESS_LABELS[props.subject.access].name}. ${ACCESS_LABELS[props.subject.access].hint}.`}>
+              <span className="ap-review-access" role="note" title={ACCESS_LABELS[props.subject.access].hint}>
+                <span className="ap-visually-hidden">Access: </span>
                 {ACCESS_LABELS[props.subject.access].name}
+                <span className="ap-visually-hidden">{`. ${ACCESS_LABELS[props.subject.access].hint}.`}</span>
               </span>
             )}
           </span>
