@@ -656,7 +656,7 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outlin
 
 /* ---------- workspace shell (workspace/WorkspaceShell.tsx): tabs over viewer plugins ---------- */
 /* Fills its parent: the host gives the shell's container a definite height (e.g. the rest of a side panel). */
-.ap-ws { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg); color: var(--fg); }
+.ap-ws { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg); color: var(--fg); }
 .ap-ws-strip { display: flex; align-items: flex-end; gap: 0; padding: 6px 6px 0; background: var(--paper); border-bottom: 1px solid var(--line-strong); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; user-select: none; -webkit-user-select: none; flex: 0 0 auto; }
 .ap-ws-strip::-webkit-scrollbar { display: none; }
 .ap-ws-tablist { display: flex; align-items: flex-end; min-width: 0; }
@@ -670,8 +670,11 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outlin
 .ap-ws-tab-icon { width: 14px; height: 14px; flex: 0 0 14px; }
 .ap-ws-tab-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ap-ws-badge { flex: 0 0 auto; font-size: 10px; line-height: 1; padding: 2px 4px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); }
-.ap-ws-tab[data-access="review"] .ap-ws-badge, .ap-ws-tab[data-access="user"] .ap-ws-badge { background: #f6eccb; color: var(--amber); }
+.ap-ws-tab[data-access="review"] .ap-ws-badge, .ap-ws-tab[data-access="user"] .ap-ws-badge { background: color-mix(in srgb, var(--amber) 18%, var(--bg)); color: var(--amber); }
 .ap-ws-tab-btn { flex: 0 0 18px; width: 18px; height: 18px; padding: 2px; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.ap-ws-tab-btn { position: relative; }
+/* The glyph stays small; its hit area grows to 24px (the neighbouring buttons' areas meet but don't overlap). */
+.ap-ws-tab-btn::before { content: ""; position: absolute; inset: -3px; }
 .ap-ws-tab-btn svg { width: 12px; height: 12px; }
 .ap-ws-tab-btn:hover { background: var(--line); }
 /* Narrow tabs keep ⌄ and × for the selected and hovered tab only, so the title keeps its room. */
@@ -679,7 +682,8 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outlin
 .ap-ws-tab--narrow:not(.ap-ws-tab--selected):not(:hover) .ap-ws-tab-btn { display: none; }
 .ap-ws-tab--narrow { padding-left: 8px; gap: 4px; }
 /* Right after the last tab; sticky (inline style) so it stays in view while the strip scrolls. */
-.ap-ws-newtab { height: 28px; width: 32px; margin-bottom: 2px; border: 0; border-radius: 6px; background: var(--paper); color: var(--muted); font: 18px/1 var(--sans); cursor: pointer; z-index: 2; }
+.ap-ws-newtab { display: inline-flex; align-items: center; justify-content: center; height: 28px; width: 32px; margin-bottom: 2px; border: 0; border-radius: 6px; background: var(--paper); color: var(--muted); cursor: pointer; z-index: 2; }
+.ap-ws-newtab svg { width: 14px; height: 14px; }
 .ap-ws-newtab:hover { background: var(--line); color: var(--fg); }
 .ap-ws-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .ap-ws-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
@@ -688,13 +692,22 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outlin
 /* The editor normally owns the viewport; inside a tab it fills the panel instead. */
 .ap-ws-plan { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .ap-ws-plan .ap-app, .ap-ws-plan .ap-loading { height: 100%; }
-.ap-ws-frame { flex: 1; width: 100%; height: 100%; border: 0; background: #fff; }
+/* Canvas: the browser's own page color (white in a light scheme), which a framed document that sets none expects. */
+.ap-ws-frame { flex: 1; width: 100%; height: 100%; border: 0; background: Canvas; }
 .ap-ws-markdown { padding: 24px 32px; }
 .ap-ws-image { flex: 1; display: flex; align-items: flex-start; justify-content: center; padding: 16px; overflow: auto; background: var(--paper); }
 .ap-ws-image img { max-width: 100%; height: auto; box-shadow: var(--shadow-sm); }
 .ap-ws-notice { padding: 10px 16px; color: var(--muted); font-size: 13px; }
 .ap-ws-notice--error { color: var(--danger); }
 .ap-ws-empty { margin: auto; padding: 24px; color: var(--muted); text-align: center; max-width: 360px; }
+.ap-ws-empty p { margin: 0 0 12px; }
+.ap-ws-empty-action, .ap-ws-notice-retry { display: inline-flex; align-items: center; gap: 6px; font: 12.5px var(--sans); padding: 4px 12px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--bg); color: var(--fg); cursor: pointer; }
+.ap-ws-empty-action svg { width: 14px; height: 14px; }
+.ap-ws-empty-action:hover, .ap-ws-notice-retry:hover { background: var(--accent-soft); }
+.ap-ws-notice .ap-spinner-sm { display: inline-block; vertical-align: -3px; }
+/* What a menu action did, or that it failed, once the menu has closed. */
+.ap-ws-toast { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 60; width: fit-content; max-width: calc(100% - 24px); margin: 0 auto; padding: 8px 14px; border-radius: 8px; background: var(--fg); color: var(--bg); font-size: 13px; box-shadow: var(--shadow); }
+.ap-ws-toast--error { background: var(--danger); }
 /* New tab: an address field with plain suggestions below it. */
 .ap-ws-newpage { width: min(560px, 100% - 32px); margin: 48px auto 0; }
 .ap-ws-address { width: 100%; font: 14px var(--sans); padding: 9px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--fg); outline: none; }
@@ -728,5 +741,17 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outlin
 .ap-ws-find { width: 160px; font: 12.5px var(--sans); padding: 3px 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--bg); color: var(--fg); }
 .ap-ws-count { font-size: 12.5px; color: var(--muted); padding: 0 6px; }
 .ap-ws-sent { font-size: 12px; color: var(--accent); }
-.ap-ws-send { height: 26px; padding: 0 12px; border: 0; border-radius: 6px; background: var(--accent); color: #fbfaf6; font: 600 12.5px var(--sans); cursor: pointer; }
+.ap-ws-send { height: 26px; padding: 0 12px; border: 0; border-radius: 6px; background: var(--accent); color: var(--bg); font: 600 12.5px var(--sans); cursor: pointer; }
 .ap-ws-send:hover { background: var(--accent-press); }
+/* Keyboard focus is visible on every control. (The tab's own buttons are reachable by the tab's arrow keys and by touch.) */
+.ap-ws-tab-btn:focus-visible, .ap-ws-tool:focus-visible, .ap-ws-send:focus-visible, .ap-ws-newtab:focus-visible, .ap-ws-empty-action:focus-visible, .ap-ws-notice-retry:focus-visible, .ap-ws-find:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Touch: bigger targets, and the tab's menu and close buttons apart from each other. */
+@media (pointer: coarse) {
+  .ap-ws-tab { gap: 10px; }
+  .ap-ws-tab-btn { flex-basis: 28px; width: 28px; height: 28px; }
+  .ap-ws-tab-btn svg { width: 14px; height: 14px; }
+  .ap-ws-tool { min-width: 36px; height: 36px; }
+  .ap-ws-send { height: 36px; }
+  .ap-ws-newtab { width: 40px; height: 36px; }
+  .ap-ws-menu-item { padding: 10px 8px; }
+}

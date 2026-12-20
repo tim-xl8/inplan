@@ -12,6 +12,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -26,17 +27,20 @@ import {
   canSetAccess,
   defaultAccess,
   initialTitle,
+  isHostPluginDescriptor,
+  isWorkspacePath,
   parseAddress,
   pickPlugin,
+  placeMenu,
   sameLocation,
   tabWidth,
   upsertPlugin,
   type Access,
   type Disposable,
   type HostMessage,
-  type HostPluginDescriptor,
   type HostRequest,
   type MenuItem,
+  type MenuPlacement,
   type Opener,
   type ResourceLocation,
   type TabContext,
@@ -44,9 +48,10 @@ import {
   type ViewerPlugin,
 } from "@inplan/core";
 import { useT } from "../i18n";
-import { IconClose, IconDown, IconFind, IconZoomIn, IconZoomOut } from "../Icons";
+import { IconClose, IconDown, IconFind, IconPlus, IconZoomIn, IconZoomOut } from "../Icons";
+import { MOD_KEY } from "../platform";
 import { HostBridge } from "./bridge";
-import { ICONS, defaultBuiltins, hostPlugin, iconSrc } from "./plugins";
+import { ICONS, defaultBuiltins, hostPlugin, iconSrc, setPluginTranslator } from "./plugins";
 
 export interface WorkspaceShellProps {
   /** The embedding page's origin; HostMessages from any other origin are ignored. */
@@ -63,6 +68,8 @@ export interface WorkspaceShellProps {
 const NEW_BUTTON_WIDTH = 32;
 /** A key pressed in the shell this recently counts as "the member is typing" (an `auto` open stays in the background). */
 const TYPING_MS = 2000;
+/** What arrow keys and the first focus move between in a tab menu (its items), or in the delete confirmation (its buttons). */
+const FOCUSABLE = "[role^=menuitem], .ap-ws-confirm button";
 export const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
 
 const ACCESS_KEYS: Record<Access, { label: string; hint: string; badge: string | null }> = {
@@ -103,22 +110,9 @@ function isLocation(value: unknown): value is ResourceLocation {
   if (!value || typeof value !== "object") return false;
   const v = value as Record<string, unknown>;
   if (v.kind === "plan" || v.kind === "new") return true;
-  if (v.kind === "file") return typeof v.path === "string" && v.path.length > 0;
+  if (v.kind === "file") return isWorkspacePath(v.path); // the same workspace-relative rule as the address field
   if (v.kind === "url") return typeof v.url === "string" && /^https?:\/\//i.test(v.url);
   return false;
-}
-
-function isDescriptor(value: unknown): value is HostPluginDescriptor {
-  if (!value || typeof value !== "object") return false;
-  const v = value as Record<string, unknown>;
-  return (
-    typeof v.id === "string" &&
-    !!v.id &&
-    Array.isArray(v.urls) &&
-    v.urls.every((u) => typeof u === "string") &&
-    typeof v.score === "number" &&
-    typeof v.label === "string"
-  );
 }
 
 const isEditable = (el: Element | null): boolean =>
@@ -126,8 +120,21 @@ const isEditable = (el: Element | null): boolean =>
 
 export function WorkspaceShell({ hostOrigin, hostWindow, builtins = defaultBuiltins, requestTimeoutMs }: WorkspaceShellProps): JSX.Element {
   const t = useT();
+  useEffect(() => {
+    setPluginTranslator(t); // the plugins draw with the DOM: they get the shell's translator, so their text follows the language
+    return () => setPluginTranslator(null);
+  }, [t]);
   const rootRef = useRef<HTMLDivElement>(null);
   const [tabs, setTabs] = useState<TabState[]>([]);
+  const [toast, setToast] = useState<{ text: string; tone: "info" | "error" } | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** Say what a menu action did (or that it failed) after the menu has closed: a status line, or an alert. */
+  const notify = useCallback((text: string, tone: "info" | "error") => {
+    clearTimeout(toastTimer.current);
+    setToast({ text, tone });
+    toastTimer.current = setTimeout(() => setToast(null), tone === "error" ? 8000 : 2500);
+  }, []);
+  useEffect(() => () => clearTimeout(toastTimer.current), []);
   const [selected, setSelected] = useState<string | null>(null);
   const [hostPlugins, setHostPlugins] = useState<ViewerPlugin[]>([]);
   const [showToolbar, setShowToolbar] = useState(false);
@@ -187,7 +194,9 @@ export function WorkspaceShell({ hostOrigin, hostWindow, builtins = defaultBuilt
     const url = tab.location.url;
     void urlSidecar(url).then((sidecar) => {
       if (!sidecar) return;
-      setTabs((list) => list.map((x) => (x.id === tab.id && x.location.kind === "url" && x.location.url === url ? { ...x, sidecar } : x)));
+      // Through the ref, like every other change: a change made before React re-renders must not write back a stale list.
+      tabsRef.current = tabsRef.current.map((x) => (x.id === tab.id && x.location.kind === "url" && x.location.url === url ? { ...x, sidecar } : x));
+      setTabs(tabsRef.current);
     });
   }, []);
 
@@ -272,7 +281,7 @@ export function WorkspaceShell({ hostOrigin, hostWindow, builtins = defaultBuilt
         return;
       }
       case "inplan:register-plugin": {
-        if (!isDescriptor(m.plugin)) return;
+        if (!isHostPluginDescriptor(m.plugin)) return;
         const plugin = hostPlugin(m.plugin);
         setHostPlugins((list) => upsertPlugin(list, plugin));
         return;
@@ -519,10 +528,10 @@ export function WorkspaceShell({ hostOrigin, hostWindow, builtins = defaultBuilt
           className="ap-ws-newtab"
           style={{ position: "sticky", right: 0, flex: `0 0 ${NEW_BUTTON_WIDTH}px` }}
           aria-label={t("ws.newTab")}
-          title={t("ws.newTabTitle")}
+          title={t("ws.newTabTitle", { shortcut: MOD_KEY })}
           onClick={newTab}
         >
-          +
+          <IconPlus />
         </button>
       </div>
 
@@ -539,7 +548,14 @@ export function WorkspaceShell({ hostOrigin, hostWindow, builtins = defaultBuilt
       )}
 
       <div className="ap-ws-body">
-        {tabs.length === 0 && <div className="ap-ws-empty">{t("ws.empty")}</div>}
+        {tabs.length === 0 && (
+          <div className="ap-ws-empty">
+            <p>{t("ws.empty")}</p>
+            <button type="button" className="ap-ws-empty-action" onClick={newTab}>
+              <IconPlus /> {t("ws.newTab")}
+            </button>
+          </div>
+        )}
         {tabs.map((tab) => {
           const plugin = pluginById(tab.pluginId);
           return (
@@ -559,7 +575,12 @@ export function WorkspaceShell({ hostOrigin, hostWindow, builtins = defaultBuilt
                   onCancel={() => closeTab(tab.id)}
                 />
               ) : plugin ? (
-                <PluginView key={`${plugin.id}:${reloads[tab.id] ?? 0}:${addressOf(tab.location)}`} plugin={plugin} ctx={contextFor(tab.id)} />
+                <PluginView
+                  key={`${plugin.id}:${reloads[tab.id] ?? 0}:${addressOf(tab.location)}`}
+                  plugin={plugin}
+                  ctx={contextFor(tab.id)}
+                  onRetry={() => setReloads((r) => ({ ...r, [tab.id]: (r[tab.id] ?? 0) + 1 }))}
+                />
               ) : (
                 <div className="ap-ws-notice">{t("ws.noViewer")}</div>
               )}
@@ -580,8 +601,14 @@ export function WorkspaceShell({ hostOrigin, hostWindow, builtins = defaultBuilt
           onClose={() => closeTab(menuTab.id)}
           onSetAccess={(a) => setAccess(menuTab.id, a, "member")}
           request={request}
+          notify={notify}
           onDismiss={() => setMenuFor(null)}
         />
+      )}
+      {toast && (
+        <div className={`ap-ws-toast${toast.tone === "error" ? " ap-ws-toast--error" : ""}`} role={toast.tone === "error" ? "alert" : "status"}>
+          {toast.text}
+        </div>
       )}
     </div>
   );
@@ -589,7 +616,8 @@ export function WorkspaceShell({ hostOrigin, hostWindow, builtins = defaultBuilt
 
 // ---------- a plugin's view ----------
 
-function PluginView({ plugin, ctx }: { plugin: ViewerPlugin; ctx: TabContext }): JSX.Element {
+function PluginView({ plugin, ctx, onRetry }: { plugin: ViewerPlugin; ctx: TabContext; onRetry(): void }): JSX.Element {
+  const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -613,7 +641,10 @@ function PluginView({ plugin, ctx }: { plugin: ViewerPlugin; ctx: TabContext }):
     <>
       {error && (
         <div className="ap-ws-notice ap-ws-notice--error" role="alert">
-          {ctx.tab.title}: {error}
+          {t("ws.err.renderFailed", { title: ctx.tab.title, error })}{" "}
+          <button type="button" className="ap-ws-notice-retry" onClick={onRetry}>
+            {t("ws.retry")}
+          </button>
         </div>
       )}
       <div ref={ref} className="ap-ws-view" data-plugin={plugin.id} />
@@ -760,14 +791,19 @@ interface TabMenuProps {
   onClose(): void;
   onSetAccess(access: Access): void;
   request: <T>(req: HostRequest) => Promise<T>;
+  /** Report what an action did, or that it failed, once the menu is gone. */
+  notify(text: string, tone: "info" | "error"): void;
   onDismiss(): void;
 }
 
-function TabMenu({ tab, plugin, anchor, ctx, showToolbar, onToggleToolbar, onReload, onClose, onSetAccess, request, onDismiss }: TabMenuProps): JSX.Element {
+function TabMenu({ tab, plugin, anchor, ctx, showToolbar, onToggleToolbar, onReload, onClose, onSetAccess, request, notify, onDismiss }: TabMenuProps): JSX.Element {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const descId = useId();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [placement, setPlacement] = useState<MenuPlacement | null>(null);
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -776,16 +812,26 @@ function TabMenu({ tab, plugin, anchor, ctx, showToolbar, onToggleToolbar, onRel
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onDismiss();
     };
+    // The anchor is where the button was: once the page scrolls (the tab strip included) or resizes it is stale.
+    const onViewport = (e: Event) => {
+      if (e.type === "scroll" && ref.current?.contains(e.target as Node)) return; // the menu's own scrolling is fine
+      onDismiss();
+    };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", onViewport);
+    window.addEventListener("scroll", onViewport, true);
     return () => {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", onViewport);
+      window.removeEventListener("scroll", onViewport, true);
     };
   }, [onDismiss]);
 
+  // The first thing to land on: the first item, or in the delete confirmation its safe button (Cancel comes first).
   useEffect(() => {
-    ref.current?.querySelector<HTMLElement>("[role^=menuitem]")?.focus();
+    ref.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
   }, [confirmDelete]);
 
   const pluginItems: MenuItem[] = useMemo(() => {
@@ -800,60 +846,80 @@ function TabMenu({ tab, plugin, anchor, ctx, showToolbar, onToggleToolbar, onRel
   const path = filePathOf(tab.location);
   const name = tab.location.kind === "file" ? tab.title : (path ?? tab.title);
 
-  const run = (fn: () => void | Promise<unknown>, keepOpen = false) => {
-    if (!keepOpen) onDismiss();
+  // The menu closes at once; what the action did (or that it failed) is said afterwards (a status line or an alert).
+  const run = (fn: () => void | Promise<unknown>, done?: string) => {
+    onDismiss();
+    const fail = (err: unknown) => notify(t("ws.menu.failed", { error: err instanceof Error ? err.message : String(err) }), "error");
     try {
       const r = fn();
-      if (r && typeof (r as Promise<unknown>).catch === "function") {
-        (r as Promise<unknown>).catch((err: unknown) => console.warn("[inplan] tab menu action failed", err));
-      }
+      if (r && typeof (r as Promise<unknown>).then === "function") {
+        (r as Promise<unknown>).then(() => (done ? notify(done, "info") : undefined), fail);
+      } else if (done) notify(done, "info");
     } catch (err) {
-      console.warn("[inplan] tab menu action failed", err);
+      fail(err);
     }
   };
 
-  const copy = (text: string) => navigator.clipboard?.writeText(text);
+  const copy = async (text: string): Promise<void> => {
+    const clipboard = typeof navigator === "undefined" ? undefined : navigator.clipboard;
+    if (!clipboard?.writeText) throw new Error(t("ws.menu.copyUnavailable"));
+    await clipboard.writeText(text);
+  };
+
+  const confirmDeletion = async () => {
+    if (!path) return;
+    try {
+      await request({ op: "file.delete", path });
+      onDismiss();
+      onClose();
+    } catch (err) {
+      setError(t("ws.menu.deleteFailed", { name, error: err instanceof Error ? err.message : String(err) }));
+    }
+  };
 
   const onMenuKeyDown = (e: ReactKeyboardEvent) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     e.preventDefault();
-    const items = Array.from(ref.current?.querySelectorAll<HTMLElement>("[role^=menuitem]") ?? []);
+    const items = Array.from(ref.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []);
     const i = items.indexOf(document.activeElement as HTMLElement);
     const next = items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length];
     next?.focus();
   };
 
-  const style: CSSProperties = anchor ? { position: "fixed", top: anchor.bottom + 4, left: Math.max(4, anchor.right - 260) } : {};
+  // Placed once its size is known (before paint): inside the viewport, above the anchor when there's no room below.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !anchor) return;
+    const size = { width: el.offsetWidth || 260, height: el.scrollHeight || el.offsetHeight };
+    setPlacement(placeMenu(anchor, size, { width: window.innerWidth, height: window.innerHeight }));
+  }, [anchor, confirmDelete, error, pluginItems.length, modes.length]);
+  const style: CSSProperties = anchor
+    ? placement
+      ? { position: "fixed", top: placement.top, left: placement.left, maxHeight: placement.maxHeight }
+      : { position: "fixed", top: anchor.bottom + 4, left: Math.max(4, anchor.right - 260) }
+    : {};
 
+  // The destructive step is a confirmation dialog: Cancel comes first and has the focus, so a stray Enter or Space
+  // cancels, and the destructive button names the file.
   if (confirmDelete && path) {
     return (
-      <div ref={ref} className="ap-ws-menu" role="menu" aria-label={t("ws.menu.delete")} style={style} onKeyDown={onMenuKeyDown}>
-        <div className="ap-ws-menu-text">{t("ws.menu.deleteConfirm", { name })}</div>
+      <div ref={ref} className="ap-ws-menu ap-ws-confirm" role="alertdialog" aria-labelledby={titleId} aria-describedby={descId} style={style} onKeyDown={onMenuKeyDown}>
+        <div id={titleId} className="ap-ws-menu-heading">
+          {t("ws.menu.delete")}
+        </div>
+        <div id={descId} className="ap-ws-menu-text">
+          {t("ws.menu.deleteConfirm", { name })}
+        </div>
         {error && (
           <div className="ap-ws-error" role="alert">
             {error}
           </div>
         )}
-        <button
-          type="button"
-          role="menuitem"
-          className="ap-ws-menu-item ap-ws-menu-item--danger"
-          onClick={() =>
-            run(async () => {
-              try {
-                await request({ op: "file.delete", path });
-                onDismiss();
-                onClose();
-              } catch (err) {
-                setError(t("ws.menu.deleteFailed", { name, error: err instanceof Error ? err.message : String(err) }));
-              }
-            }, true)
-          }
-        >
-          {t("ws.menu.deleteYes")}
-        </button>
-        <button type="button" role="menuitem" className="ap-ws-menu-item" onClick={() => setConfirmDelete(false)}>
+        <button type="button" className="ap-ws-menu-item" onClick={() => setConfirmDelete(false)}>
           {t("ws.menu.deleteNo")}
+        </button>
+        <button type="button" className="ap-ws-menu-item ap-ws-menu-item--danger" onClick={() => void confirmDeletion()}>
+          {t("ws.menu.deleteYesNamed", { name })}
         </button>
       </div>
     );
@@ -893,12 +959,12 @@ function TabMenu({ tab, plugin, anchor, ctx, showToolbar, onToggleToolbar, onRel
         </button>
       )}
       {path && (
-        <button type="button" role="menuitem" className="ap-ws-menu-item" onClick={() => run(() => copy(path))}>
+        <button type="button" role="menuitem" className="ap-ws-menu-item" onClick={() => run(() => copy(path), t("ws.menu.pathCopied"))}>
           {t("ws.menu.copyPath")}
         </button>
       )}
       {tab.location.kind === "url" && (
-        <button type="button" role="menuitem" className="ap-ws-menu-item" onClick={() => run(() => copy(addressOf(tab.location)))}>
+        <button type="button" role="menuitem" className="ap-ws-menu-item" onClick={() => run(() => copy(addressOf(tab.location)), t("ws.menu.linkCopied"))}>
           {t("ws.menu.copyLink")}
         </button>
       )}
@@ -987,7 +1053,7 @@ function Toolbar({
     if (plugin?.find) plugin.find(q, ctx());
     else (window as unknown as { find?: (s: string) => boolean }).find?.(q);
   };
-  const countLabel = commentCount === 1 ? t("ws.comment") : t("ws.comments", { n: commentCount });
+  const countLabel = commentCount === 0 ? t("ws.commentsNone") : commentCount === 1 ? t("ws.comment") : t("ws.comments", { n: commentCount });
 
   return (
     <div className="ap-ws-toolbar" role="toolbar" aria-label={t("ws.toolbar")}>
@@ -1006,9 +1072,6 @@ function Toolbar({
         disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]!}
       >
         <IconZoomIn />
-      </button>
-      <button type="button" className="ap-ws-tool" title={t("ws.fitTitle")} onClick={() => setZoom(1)}>
-        {t("ws.fit")}
       </button>
       <span className="ap-ws-toolsep" aria-hidden="true" />
       <button type="button" className="ap-ws-tool" aria-label={t("ws.find")} title={t("ws.find")} aria-pressed={finding} onClick={() => setFinding((f) => !f)}>

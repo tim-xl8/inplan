@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pickPlugin, type HostRequest, type ResourceLocation, type TabContext, type TabState, type ViewerPlugin } from "@inplan/core";
 import { WorkspaceShell } from "../src/workspace/WorkspaceShell";
+import { MOD_KEY } from "../src/platform";
 import { defaultBuiltins, imagePlugin, markdownPlugin } from "../src/workspace/plugins";
 
 const ORIGIN = "https://host.test";
@@ -77,6 +78,8 @@ function send(data: unknown, origin = ORIGIN): void {
 const open = (location: ResourceLocation, opener: "member" | "agent" = "member", auto?: boolean) =>
   send({ type: "inplan:open", location, opener, ...(auto ? { auto } : {}) });
 
+// The + at the end of the strip (the empty state has a button of the same name, so the strip's own is picked by class).
+const newTabButton = () => document.querySelector<HTMLButtonElement>(".ap-ws-newtab")!;
 const tabs = () => screen.queryAllByRole("tab");
 const selectedTab = () => tabs().find((t) => t.getAttribute("aria-selected") === "true");
 const openMenu = (title: string) => fireEvent.click(screen.getByRole("button", { name: `Tab menu for ${title}` }));
@@ -136,7 +139,7 @@ describe("WorkspaceShell: bridge", () => {
 
   it("holds an auto open in the background while the member is typing in the shell", () => {
     mount();
-    fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+    fireEvent.click(newTabButton());
     const input = screen.getByRole("combobox", { name: "Address" });
     expect(document.activeElement).toBe(input);
     open({ kind: "file", path: "a.md" }, "member", true);
@@ -197,7 +200,7 @@ describe("WorkspaceShell: tab strip", () => {
     mount();
     open({ kind: "file", path: "a.md" });
     open({ kind: "file", path: "b.md" });
-    const plus = screen.getByRole("button", { name: "New tab" });
+    const plus = newTabButton();
     const tablist = screen.getByRole("tablist");
     expect(plus.previousElementSibling).toBe(tablist);
     expect(tablist.lastElementChild).toBe(tabs()[1]);
@@ -281,7 +284,7 @@ describe("WorkspaceShell: keyboard", () => {
 describe("WorkspaceShell: new tab", () => {
   it("is a real tab with a focused address field, opening the location in the same tab on Enter", () => {
     const m = mount();
-    fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+    fireEvent.click(newTabButton());
     expect(selectedTab()?.textContent).toContain("New tab");
     const id = m.tabsMsg().selected;
     const input = screen.getByRole("combobox", { name: "Address" });
@@ -298,7 +301,7 @@ describe("WorkspaceShell: new tab", () => {
 
   it("opens web addresses with the URL plugin", () => {
     const m = mount();
-    fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+    fireEvent.click(newTabButton());
     const input = screen.getByRole("combobox", { name: "Address" });
     fireEvent.change(input, { target: { value: "example.com/x" } });
     fireEvent.keyDown(input, { key: "Enter" });
@@ -307,7 +310,7 @@ describe("WorkspaceShell: new tab", () => {
 
   it("closes on Esc when empty, and clears the field first when not", () => {
     mount();
-    fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+    fireEvent.click(newTabButton());
     const input = screen.getByRole("combobox", { name: "Address" }) as HTMLInputElement;
     fireEvent.change(input, { target: { value: "abc" } });
     fireEvent.keyDown(input, { key: "Escape" });
@@ -319,14 +322,14 @@ describe("WorkspaceShell: new tab", () => {
 
   it("closes with × too", () => {
     mount();
-    fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+    fireEvent.click(newTabButton());
     fireEvent.click(screen.getByRole("button", { name: "Close New tab" }));
     expect(tabs()).toHaveLength(0);
   });
 
   it("suggests plan.md and recent files as plain options, filtered by typing", async () => {
     const m = mount();
-    fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+    fireEvent.click(newTabButton());
     expect(m.requests()).toContainEqual({ op: "files.recent" });
     await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(4));
     expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["plan.md", "docs/a.md", "notes/todo.txt", "img/logo.png"]);
@@ -340,7 +343,7 @@ describe("WorkspaceShell: new tab", () => {
 
   it("picks a highlighted suggestion with the arrow keys and Enter", async () => {
     const m = mount();
-    fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+    fireEvent.click(newTabButton());
     await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(4));
     const input = screen.getByRole("combobox", { name: "Address" });
     fireEvent.keyDown(input, { key: "ArrowDown" });
@@ -351,7 +354,7 @@ describe("WorkspaceShell: new tab", () => {
 
   it("shows errors under the field and stays a new tab", () => {
     mount();
-    fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+    fireEvent.click(newTabButton());
     const input = screen.getByRole("combobox", { name: "Address" });
     fireEvent.change(input, { target: { value: "../etc/passwd" } });
     fireEvent.keyDown(input, { key: "Enter" });
@@ -366,7 +369,7 @@ describe("WorkspaceShell: new tab", () => {
   it("switches to a tab already showing the address and drops the new tab", () => {
     mount();
     open({ kind: "file", path: "a.md" });
-    fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+    fireEvent.click(newTabButton());
     const input = screen.getByRole("combobox", { name: "Address" });
     fireEvent.change(input, { target: { value: "a.md" } });
     fireEvent.keyDown(input, { key: "Enter" });
@@ -442,34 +445,54 @@ describe("WorkspaceShell: tab menu", () => {
     expect(render).toHaveBeenCalledTimes(2);
   });
 
-  it("asks before deleting a file, then deletes it through the host and closes the tab", async () => {
-    const m = mount({ answer: (r) => (r.op === "file.delete" ? null : undefined) });
-    open({ kind: "file", path: "docs/a.md" });
-    openMenu("a.md");
-    fireEvent.click(screen.getByRole("menuitem", { name: "Delete file" }));
-    expect(m.requests().some((r) => r.op === "file.delete")).toBe(false);
-    expect(screen.getByRole("menu").textContent).toContain("Delete a.md? This can't be undone.");
-    fireEvent.click(screen.getByRole("menuitem", { name: "Cancel" }));
-    expect(menuLabels()).toContain("Delete file");
-    fireEvent.click(screen.getByRole("menuitem", { name: "Delete file" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
-    expect(m.requests()).toContainEqual({ op: "file.delete", path: "docs/a.md" });
-    // The host answers null (void); answers with value undefined aren't auto-sent, so answer by hand.
-    const req = m.posted.find((x) => x.type === "inplan:request" && x.request.op === "file.delete");
-    send({ type: "inplan:answer", id: req.id, ok: true });
-    await waitFor(() => expect(tabs()).toHaveLength(0));
-  });
+  describe("deleting a file", () => {
+    const deletes = (m: Mounted) => m.requests().filter((r) => r.op === "file.delete");
+    const openConfirm = () => {
+      openMenu("a.md");
+      fireEvent.click(screen.getByRole("menuitem", { name: "Delete file" }));
+    };
 
-  it("keeps the tab and says so when the delete fails", async () => {
-    const m = mount();
-    open({ kind: "file", path: "docs/a.md" });
-    openMenu("a.md");
-    fireEvent.click(screen.getByRole("menuitem", { name: "Delete file" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
-    const req = m.posted.find((x) => x.type === "inplan:request" && x.request.op === "file.delete");
-    send({ type: "inplan:answer", id: req.id, ok: false, error: "read-only workspace" });
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("a.md wasn't deleted: read-only workspace"));
-    expect(tabs()).toHaveLength(1);
+    it("sends nothing until the member confirms: not on asking, not after Cancel, and exactly once on confirming", async () => {
+      const m = mount({ answer: (r) => (r.op === "file.delete" ? null : undefined) }); // the host answers void
+      open({ kind: "file", path: "docs/a.md" });
+      openConfirm();
+      expect(deletes(m)).toHaveLength(0);
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(deletes(m)).toHaveLength(0);
+      expect(menuLabels()).toContain("Delete file"); // back at the menu
+      fireEvent.click(screen.getByRole("menuitem", { name: "Delete file" }));
+      expect(deletes(m)).toHaveLength(0); // asking again sends nothing either
+      fireEvent.click(screen.getByRole("button", { name: "Delete a.md" }));
+      await waitFor(() => expect(tabs()).toHaveLength(0));
+      expect(deletes(m)).toEqual([{ op: "file.delete", path: "docs/a.md" }]); // once: no double fire
+    });
+
+    it("is an alert dialog that says what is deleted, with the safe button first and focused", () => {
+      mount();
+      open({ kind: "file", path: "docs/a.md" });
+      openConfirm();
+      const dialog = screen.getByRole("alertdialog");
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(document.getElementById(dialog.getAttribute("aria-describedby")!)!.textContent).toBe("Delete a.md? This can't be undone.");
+      expect(document.getElementById(dialog.getAttribute("aria-labelledby")!)!.textContent).toBe("Delete file");
+      const buttons = within(dialog).getAllByRole("button");
+      expect(buttons.map((b) => b.textContent)).toEqual(["Cancel", "Delete a.md"]); // Cancel first; the destructive one names the file
+      expect(document.activeElement).toBe(buttons[0]);
+      fireEvent.keyDown(buttons[0]!, { key: "ArrowDown" });
+      expect(document.activeElement).toBe(buttons[1]); // arrows still move between them
+    });
+
+    it("keeps the tab and says so when the host refuses", async () => {
+      const m = mount();
+      open({ kind: "file", path: "docs/a.md" });
+      openConfirm();
+      fireEvent.click(screen.getByRole("button", { name: "Delete a.md" }));
+      const req = m.posted.find((x) => x.type === "inplan:request" && x.request.op === "file.delete");
+      send({ type: "inplan:answer", id: req.id, ok: false, error: "read-only workspace" });
+      await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("a.md wasn't deleted: read-only workspace"));
+      expect(tabs()).toHaveLength(1);
+      expect(screen.getByRole("alertdialog")).toBeTruthy(); // still asking, so it can be tried again or cancelled
+    });
   });
 
   it("closes from the menu, and on Escape", () => {
@@ -575,7 +598,8 @@ describe("WorkspaceShell: toolbar", () => {
     fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
     fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
     expect(ctx.zoom).toBe(0.9);
-    fireEvent.click(screen.getByRole("button", { name: "Fit" }));
+    expect(screen.queryByRole("button", { name: "Fit" })).toBeNull(); // no Fit: 100% is the tab's fit, so it would only repeat the percentage
+    fireEvent.click(screen.getByRole("button", { name: "90%" }));
     expect(ctx.zoom).toBe(1);
   });
 
@@ -709,5 +733,446 @@ describe("WorkspaceShell: plugins", () => {
     mount({ builtins: [imagePlugin], answer: (r) => (r.op === "file.read" ? { url: "https://files.test/logo.png" } : undefined) });
     open({ kind: "file", path: "img/logo.png" });
     await waitFor(() => expect(screen.getByRole("img", { name: "logo.png" }).getAttribute("src")).toBe("https://files.test/logo.png"));
+  });
+});
+
+describe("WorkspaceShell: what a host may send", () => {
+  const register = (plugin: unknown, origin?: string) => send({ type: "inplan:register-plugin", plugin }, origin);
+  const GOOD = { id: "rw", urls: ["*"], score: 80, label: "Live browser" };
+
+  it.each([
+    ["access that is not a list", { ...GOOD, access: 5 }],
+    ["access as a string (its characters would be read as modes)", { ...GOOD, access: "shared" }],
+    ["access with an unknown mode", { ...GOOD, access: ["shared", "bogus"] }],
+    ["access that is an object", { ...GOOD, access: { includes: true } }],
+    ["a menu that is a string (its characters would be read as items)", { ...GOOD, menu: "xyz" }],
+    ["a menu item without an id", { ...GOOD, menu: [{ label: "Stop" }] }],
+    ["a menu item without a label", { ...GOOD, menu: [{ id: "stop" }] }],
+    ["a menu item with a null in it", { ...GOOD, menu: [null] }],
+    ["a menu item with an unknown tone", { ...GOOD, menu: [{ id: "a", label: "A", tone: "loud" }] }],
+    ["an icon that is not a string", { ...GOOD, icon: 5 }],
+    ["a score that is not finite", { ...GOOD, score: Number.POSITIVE_INFINITY }],
+    ["a score that is NaN", { ...GOOD, score: Number.NaN }],
+    ["no id", { urls: ["*"], score: 80, label: "x" }],
+    ["urls that are not strings", { ...GOOD, urls: [1] }],
+    ["nothing at all", null],
+  ])("ignores a plugin with %s, and the shell keeps working", (_name, plugin) => {
+    const m = mount({ builtins: [textPlugin()] });
+    register(plugin);
+    open({ kind: "url", url: "https://site.com/" });
+    expect(m.tabsMsg().tabs[0]!.pluginId).toBeNull(); // nothing took it
+    openMenu("site.com"); // the render path (access, menu) runs without throwing
+    expect(screen.getByRole("menu")).toBeTruthy();
+    register(GOOD); // and a valid one still registers
+    expect(m.tabsMsg().tabs[0]!.pluginId).toBe("rw");
+  });
+
+  it("accepts a descriptor with every optional field well formed", () => {
+    const m = mount({ builtins: [textPlugin()] });
+    register({ ...GOOD, icon: "https://site.com/favicon.ico", access: ["shared", "review"], menu: [{ id: "a", label: "A", tone: "danger" }, { id: "b", label: "B", checked: true }] });
+    open({ kind: "url", url: "https://site.com/" });
+    expect(m.tabsMsg().tabs[0]!.pluginId).toBe("rw");
+    openMenu("site.com");
+    expect(menuLabels().slice(0, 2)).toEqual(["A", "✓B"]);
+  });
+
+  it("ignores register-plugin from another origin: a spoofed plugin does not take URL tabs", () => {
+    const m = mount({ builtins: [textPlugin(), webPlugin()] });
+    register({ id: "x", urls: ["*"], score: 999, label: "x" }, "https://evil.test");
+    open({ kind: "url", url: "https://site.com/" });
+    expect(m.tabsMsg().tabs[0]!.pluginId).toBe("web");
+    register({ id: "x", urls: ["*"], score: 999, label: "x" }, "https://host.test.evil.test");
+    register({ id: "x", urls: ["*"], score: 999, label: "x" }, "http://host.test"); // same host, other scheme
+    expect(m.tabsMsg().tabs[0]!.pluginId).toBe("web");
+    expect(m.tabsMsg().tabs).toHaveLength(1);
+    register({ id: "x", urls: ["*"], score: 999, label: "x" }); // the real host's is taken: by tabs opened after it
+    open({ kind: "url", url: "https://other.com/" });
+    expect(m.tabsMsg().tabs[1]!.pluginId).toBe("x");
+    expect(m.tabsMsg().tabs[0]!.pluginId).toBe("web"); // a tab that already has a viewer keeps it
+  });
+
+  it("ignores set-access from another origin: an agent-opened tab keeps its access", () => {
+    const m = mount();
+    open({ kind: "url", url: "https://agent.com/" }, "agent");
+    const tab = m.tabsMsg().tabs[0]!;
+    send({ type: "inplan:set-access", tabId: tab.id, access: "shared", by: "agent" }, "https://evil.test");
+    send({ type: "inplan:set-access", tabId: tab.id, access: "review", by: "member" }, "https://evil.test");
+    expect(m.tabsMsg().tabs[0]!.access).toBe("agent");
+    send({ type: "inplan:set-access", tabId: tab.id, access: "shared", by: "agent" });
+    expect(m.tabsMsg().tabs[0]!.access).toBe("shared");
+  });
+
+  it("ignores set-access for an unknown tab, an unknown `by`, or an unknown mode, without throwing", () => {
+    const m = mount();
+    open({ kind: "url", url: "https://agent.com/" }, "agent");
+    const before = JSON.stringify(m.tabsMsg().tabs);
+    const posts = m.posted.length;
+    const tabId = m.tabsMsg().tabs[0]!.id;
+    expect(() => {
+      send({ type: "inplan:set-access", tabId: "tab-nope", access: "shared", by: "member" });
+      send({ type: "inplan:set-access", tabId, access: "shared", by: "root" });
+      send({ type: "inplan:set-access", tabId, access: "bogus", by: "member" });
+      send({ type: "inplan:set-access", tabId, access: "bogus", by: "agent" });
+      send({ type: "inplan:set-access", tabId, access: 5, by: "member" });
+      send({ type: "inplan:set-access", tabId: 7, access: "shared", by: "member" });
+      send({ type: "inplan:set-access", access: "shared", by: "member" });
+    }).not.toThrow();
+    expect(JSON.stringify(m.tabsMsg().tabs)).toBe(before);
+    expect(m.posted.length).toBe(posts); // not even a tabs message: nothing changed
+    expect(m.tabsMsg().tabs[0]!.access).toBe("agent");
+  });
+
+  it.each([
+    ["a parent-directory path", "../x"],
+    ["a path through a parent directory", "a/../../x"],
+    ["an absolute path", "/etc/passwd"],
+    ["a Windows drive path", "C:\\x"],
+    ["a drive-relative path", "C:x"],
+    ["a path with a backslash", "a\\b"],
+    ["a path with an empty segment", "a//b"],
+    ["a path with a dot segment", "a/./b"],
+    ["a trailing slash", "a/"],
+    ["a path with a control character", "a\u0000b"],
+    ["an empty path", ""],
+    ["a path that is not a string", 5],
+  ])("ignores a host's inplan:open of %s", (_name, path) => {
+    mount();
+    send({ type: "inplan:open", location: { kind: "file", path }, opener: "member" });
+    expect(tabs()).toHaveLength(0);
+  });
+
+  it("opens an ordinary workspace path from the host as the address field does", () => {
+    const m = mount();
+    send({ type: "inplan:open", location: { kind: "file", path: "docs/sub dir/a.md" }, opener: "member" });
+    expect(m.tabsMsg().tabs[0]).toMatchObject({ location: { kind: "file", path: "docs/sub dir/a.md" } });
+  });
+});
+
+describe("WorkspaceShell: busy while typing", () => {
+  const root = () => document.querySelector<HTMLElement>(".ap-ws")!;
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date("2026-12-20T10:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("keeps an auto open in the background for 2 s after a keypress, and selects it from then on", () => {
+    mount();
+    open({ kind: "file", path: "a.md" });
+    expect(document.activeElement).not.toBeInstanceOf(HTMLInputElement); // typing by key, not by focus in a field
+    fireEvent.keyDown(root(), { key: "x" });
+    open({ kind: "file", path: "b.md" }, "agent", true);
+    expect(tabs()).toHaveLength(2);
+    expect(selectedTab()?.textContent).toContain("a.md");
+    vi.advanceTimersByTime(1999); // still within the window
+    open({ kind: "file", path: "c.md" }, "agent", true);
+    expect(selectedTab()?.textContent).toContain("a.md");
+    vi.advanceTimersByTime(1); // 2000 ms: no longer typing
+    open({ kind: "file", path: "d.md" }, "agent", true);
+    expect(selectedTab()?.textContent).toContain("d.md");
+  });
+
+  it("a key in the shell restarts the window", () => {
+    mount();
+    open({ kind: "file", path: "a.md" });
+    fireEvent.keyDown(root(), { key: "x" });
+    vi.advanceTimersByTime(1500);
+    fireEvent.keyDown(root(), { key: "y" });
+    vi.advanceTimersByTime(1500); // 3 s after the first key, 1.5 s after the last
+    open({ kind: "file", path: "b.md" }, "agent", true);
+    expect(selectedTab()?.textContent).toContain("a.md");
+  });
+
+  it("still selects the new tab when there is nothing selected to protect", () => {
+    mount();
+    fireEvent.keyDown(root(), { key: "x" }); // busy, with no tab open at all
+    open({ kind: "file", path: "a.md" }, "agent", true);
+    expect(tabs()).toHaveLength(1);
+    expect(selectedTab()?.textContent).toContain("a.md");
+  });
+
+  it("an open that is not auto always selects, however recent the key", () => {
+    mount();
+    open({ kind: "file", path: "a.md" });
+    fireEvent.keyDown(root(), { key: "x" });
+    open({ kind: "file", path: "b.md" }, "agent");
+    expect(selectedTab()?.textContent).toContain("b.md");
+  });
+});
+
+describe("WorkspaceShell: what a menu action did", () => {
+  const withClipboard = (value: unknown) => Object.defineProperty(navigator, "clipboard", { configurable: true, value });
+
+  it("says when a plugin's menu action fails, in an alert after the menu has closed", async () => {
+    const onMenu = vi.fn().mockRejectedValue(new Error("boom"));
+    mount({ builtins: [textPlugin({ onMenu })] });
+    open({ kind: "file", path: "a.md" });
+    openMenu("a.md");
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Wrap lines" }));
+    expect(screen.queryByRole("menu")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("That didn't work: boom"));
+  });
+
+  it("says so when a menu action throws at once, or the host's answer is an error", async () => {
+    const m = mount({ builtins: [textPlugin({ onMenu: vi.fn(() => { throw new Error("sync boom"); }) })], autoAnswer: false });
+    open({ kind: "file", path: "docs/a.md" });
+    openMenu("a.md");
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Wrap lines" }));
+    expect(screen.getByRole("alert").textContent).toBe("That didn't work: sync boom");
+    openMenu("a.md");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Download" }));
+    const req = m.posted.find((x) => x.type === "inplan:request" && x.request.op === "file.download");
+    send({ type: "inplan:answer", id: req.id, ok: false, error: "offline" });
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("That didn't work: offline"));
+  });
+
+  it("says so when a host request times out (30 s by default)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      mount({ autoAnswer: false });
+      open({ kind: "file", path: "docs/a.md" });
+      openMenu("a.md");
+      fireEvent.click(screen.getByRole("menuitem", { name: "Download" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_001);
+      });
+      expect(screen.getByRole("alert").textContent).toBe("That didn't work: No answer to file.download in time.");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says nothing when an action works, and confirms a copy with a status that goes away", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const writeText = vi.fn(() => Promise.resolve());
+      withClipboard({ writeText });
+      const m = mount({ answer: (r) => (r.op === "file.download" ? null : undefined) });
+      open({ kind: "file", path: "docs/a.md" });
+      openMenu("a.md");
+      fireEvent.click(screen.getByRole("menuitem", { name: "Download" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(m.requests()).toContainEqual({ op: "file.download", path: "docs/a.md" });
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.queryByRole("status")).toBeNull();
+      openMenu("a.md");
+      fireEvent.click(screen.getByRole("menuitem", { name: "Copy path" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(writeText).toHaveBeenCalledWith("docs/a.md");
+      expect(screen.getByRole("status").textContent).toBe("Path copied to the clipboard.");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2501);
+      });
+      expect(screen.queryByRole("status")).toBeNull();
+      open({ kind: "url", url: "https://a.com/x" });
+      openMenu("a.com");
+      fireEvent.click(screen.getByRole("menuitem", { name: "Copy link" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByRole("status").textContent).toBe("Link copied to the clipboard.");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says so when the clipboard isn't available or refuses, instead of doing nothing", async () => {
+    withClipboard(undefined);
+    mount();
+    open({ kind: "file", path: "docs/a.md" });
+    openMenu("a.md");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy path" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("That didn't work: Copying isn't available here."));
+    withClipboard({ writeText: vi.fn(() => Promise.reject(new Error("denied by the browser"))) });
+    openMenu("a.md");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy path" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("That didn't work: denied by the browser"));
+    expect(screen.queryByRole("status")).toBeNull(); // never "copied" for a copy that failed
+  });
+
+  it("keeps a failure up long enough to read (8 s), then clears it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      mount({ builtins: [textPlugin({ onMenu: vi.fn().mockRejectedValue(new Error("boom")) })] });
+      open({ kind: "file", path: "a.md" });
+      openMenu("a.md");
+      fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Wrap lines" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(7999);
+      });
+      expect(screen.getByRole("alert")).toBeTruthy();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2);
+      });
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("WorkspaceShell: where the menu opens", () => {
+  const rect = (r: Partial<DOMRect>) => ({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}), ...r }) as DOMRect;
+  let anchor = rect({});
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("ap-ws-tab-menu") ? anchor : rect({});
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("ap-ws-menu") ? 260 : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("ap-ws-menu") ? 400 : 0;
+    });
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 800 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 600 });
+  });
+  const menuBox = () => screen.getByRole("menu").style;
+
+  it("opens under the button with its right edges aligned", () => {
+    anchor = rect({ top: 40, bottom: 60, right: 500 });
+    mount();
+    open({ kind: "file", path: "a.md" });
+    openMenu("a.md");
+    expect([menuBox().left, menuBox().top, menuBox().maxHeight]).toEqual(["240px", "64px", "532px"]);
+  });
+
+  it("stays inside the viewport near the right edge", () => {
+    anchor = rect({ top: 40, bottom: 60, right: 790 });
+    mount();
+    open({ kind: "file", path: "a.md" });
+    openMenu("a.md");
+    expect(menuBox().left).toBe("530px");
+    cleanup();
+    anchor = rect({ top: 40, bottom: 60, right: 1200 }); // the anchor itself is past the edge (a narrow panel)
+    mount();
+    open({ kind: "file", path: "a.md" });
+    openMenu("a.md");
+    expect(menuBox().left).toBe("536px"); // viewport 800 - menu 260 - 4
+    cleanup();
+    anchor = rect({ top: 40, bottom: 60, right: 100 }); // near the left edge
+    mount();
+    open({ kind: "file", path: "a.md" });
+    openMenu("a.md");
+    expect(menuBox().left).toBe("4px");
+  });
+
+  it("opens above the button, scrolling inside the room left, when there is no room below", () => {
+    anchor = rect({ top: 530, bottom: 550, right: 500 });
+    mount();
+    open({ kind: "file", path: "a.md" });
+    openMenu("a.md");
+    expect([menuBox().top, menuBox().maxHeight]).toEqual(["126px", "522px"]); // 530 - 4 - 400
+    cleanup();
+    anchor = rect({ top: 150, bottom: 170, right: 500 }); // little room either way: the larger side, scrolling
+    mount();
+    open({ kind: "file", path: "a.md" });
+    openMenu("a.md");
+    expect(menuBox().top).toBe("174px");
+    expect(menuBox().maxHeight).toBe("422px");
+  });
+
+  it("closes when the window is resized or anything outside the menu scrolls, because the button has moved", () => {
+    anchor = rect({ top: 40, bottom: 60, right: 500 });
+    mount();
+    open({ kind: "file", path: "a.md" });
+    openMenu("a.md");
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(screen.queryByRole("menu")).toBeNull();
+    openMenu("a.md");
+    act(() => {
+      document.querySelector(".ap-ws-strip")!.dispatchEvent(new Event("scroll"));
+    });
+    expect(screen.queryByRole("menu")).toBeNull();
+    openMenu("a.md");
+    act(() => {
+      screen.getByRole("menu").dispatchEvent(new Event("scroll")); // the menu's own scrolling is fine
+    });
+    expect(screen.getByRole("menu")).toBeTruthy();
+  });
+});
+
+describe("WorkspaceShell: a web tab's sidecar path", () => {
+  it("is kept when another change to the tabs follows it (it is written through the same list as every change)", async () => {
+    const m = mount();
+    open({ kind: "url", url: "https://a.com/x?y=1" });
+    const ctx = contexts.values().next().value as TabContext;
+    await waitFor(() => expect(m.tabsMsg().tabs[0]!.sidecar).toMatch(/^\.ap-plan\/web\/url_a\.com_[0-9a-f]{12}\.inplan\.md$/));
+    const sidecar = m.tabsMsg().tabs[0]!.sidecar;
+    act(() => ctx.setTitle("A page")); // a change made from the shell's own list, after the sidecar arrived
+    expect(m.tabsMsg().tabs[0]).toMatchObject({ title: "A page", sidecar });
+    open({ kind: "file", path: "b.md" });
+    expect(m.tabsMsg().tabs[0]!.sidecar).toBe(sidecar);
+  });
+
+  it("survives a change made in the same instant the sidecar arrives, before React has rendered it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {}); // updates made outside act()
+    let release!: (digest: ArrayBuffer) => void;
+    vi.spyOn(globalThis.crypto.subtle, "digest").mockImplementation(() => new Promise<ArrayBuffer>((r) => (release = r)));
+    const m = mount();
+    open({ kind: "url", url: "https://a.com/x" });
+    const ctx = contexts.values().next().value as TabContext;
+    release(new Uint8Array(32).fill(0xab).buffer); // the hash is ready: the sidecar fill runs in the microtasks that follow
+    for (let i = 0; i < 12; i++) await Promise.resolve(); // ...and so does this change, before any render (a macrotask) could re-sync
+    ctx.setTitle("A page");
+    await waitFor(() => expect(m.tabsMsg().tabs[0]!.title).toBe("A page"));
+    expect(m.tabsMsg().tabs[0]!.sidecar).toBe(".ap-plan/web/url_a.com_abababababab.inplan.md"); // the title change did not write the sidecar away
+  });
+
+  it("does not land on a tab that was navigated elsewhere meanwhile", async () => {
+    const m = mount();
+    fireEvent.click(newTabButton());
+    const input = screen.getByRole("combobox", { name: "Address" });
+    fireEvent.change(input, { target: { value: "https://a.com/x" } });
+    fireEvent.keyDown(input, { key: "Enter" }); // starts the async fill for a.com/x
+    const id = m.tabsMsg().selected!;
+    open({ kind: "file", path: "b.md" });
+    await waitFor(() => expect(m.tabsMsg().tabs.find((t) => t.id === id)!.sidecar).toMatch(/url_a\.com_/));
+    expect(m.tabsMsg().tabs.find((t) => t.location.kind === "file")!.sidecar).toBe("b.md.inplan.md");
+  });
+});
+
+describe("WorkspaceShell: the strip's controls and labels", () => {
+  it("shows an empty state with a button that opens a new tab", () => {
+    mount();
+    expect(tabs()).toHaveLength(0);
+    const empty = document.querySelector(".ap-ws-empty")!;
+    expect(empty.textContent).toContain("Use the New tab button");
+    expect(empty.textContent).not.toContain("Press +");
+    const button = within(empty as HTMLElement).getByRole("button", { name: "New tab" });
+    expect(button.querySelector("svg")).toBeTruthy();
+    fireEvent.click(button);
+    expect(tabs()).toHaveLength(1);
+    expect(document.querySelector(".ap-ws-empty")).toBeNull();
+  });
+
+  it("draws + as an icon, not a text glyph, and shows the platform's shortcut key in its tooltip", () => {
+    mount();
+    const plus = newTabButton();
+    expect(plus.querySelector("svg")).toBeTruthy();
+    expect(plus.textContent).toBe("");
+    expect(plus.getAttribute("title")).toBe(`New tab (${MOD_KEY}+T)`);
+    expect(["⌘", "Ctrl"]).toContain(MOD_KEY);
+  });
+
+  it("labels the comment count for none, one and many", () => {
+    mount();
+    open({ kind: "file", path: "a.md" });
+    const ctx = contexts.values().next().value as TabContext;
+    act(() => ctx.startedCommenting());
+    const count = () => document.querySelector(".ap-ws-count")!.textContent;
+    expect(count()).toBe("No comments");
+    act(() => ctx.setCommentCount(1));
+    expect(count()).toBe("1 comment");
+    act(() => ctx.setCommentCount(2));
+    expect(count()).toBe("2 comments");
+    act(() => ctx.setCommentCount(0));
+    expect(count()).toBe("No comments");
   });
 });

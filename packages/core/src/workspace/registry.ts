@@ -71,12 +71,39 @@ export function upsertPlugin<T extends { id: string }>(list: readonly T[], plugi
   return next;
 }
 
+/**
+ * Is this a HostPluginDescriptor the shell can safely build a plugin from? A host's message is untrusted data until
+ * checked: every field the shell reads at render time must have the shape it assumes (a descriptor with `access: 5`
+ * or a string `menu` must not reach the render path). `access` entries must be known modes; `menu` entries need an
+ * id and a label; `score` must be finite; `icon` must be a string.
+ */
+export function isHostPluginDescriptor(value: unknown): value is HostPluginDescriptor {
+  if (!value || typeof value !== "object") return false;
+  const v = value as Record<string, unknown>;
+  if (typeof v.id !== "string" || !v.id || typeof v.label !== "string") return false;
+  if (!Array.isArray(v.urls) || !v.urls.every((u) => typeof u === "string")) return false;
+  if (typeof v.score !== "number" || !Number.isFinite(v.score)) return false;
+  if (v.icon !== undefined && typeof v.icon !== "string") return false;
+  if (v.access !== undefined && !(Array.isArray(v.access) && v.access.every((a) => typeof a === "string" && (ACCESS_MODES as readonly string[]).includes(a)))) return false;
+  if (v.menu !== undefined) {
+    if (!Array.isArray(v.menu)) return false;
+    for (const item of v.menu as unknown[]) {
+      if (!item || typeof item !== "object") return false;
+      const m = item as Record<string, unknown>;
+      if (typeof m.id !== "string" || !m.id || typeof m.label !== "string") return false;
+      if (m.tone !== undefined && m.tone !== "danger") return false;
+      if (m.checked !== undefined && typeof m.checked !== "boolean") return false;
+    }
+  }
+  return true;
+}
+
 // ---------- Access ----------
 
 /** The Access modes a plugin offers, in the contract's order; empty when it declares none. */
 export function accessModes(plugin: Pick<ViewerPlugin, "access"> | null | undefined): Access[] {
   const declared = plugin?.access;
-  if (!declared || declared.length === 0) return [];
+  if (!Array.isArray(declared) || declared.length === 0) return [];
   return ACCESS_MODES.filter((m) => declared.includes(m));
 }
 
@@ -143,10 +170,27 @@ export function parseAddress(input: string): AddressResult {
     /^[a-z]{2,24}$/i.test(tld) &&
     (!FILE_EXTENSIONS.has(tld.toLowerCase()) || /^www\./i.test(host));
   if (looksLikeHost && !/\s/.test(text)) return toUrl(`https://${text}`);
-  const path = text.replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/^\/+/, "");
-  if (!path || path.split("/").some((seg) => seg === "..")) return { ok: false, error: "outside" };
+  // A scheme without "//" (data:, javascript:, mailto:) is not a path. A drive letter ("C:\\x") is an absolute one.
+  // (A file that really has a colon in its first segment is typed with a leading "./".)
+  if (/^[a-z][a-z0-9+.-]*:/i.test(text) && !text.startsWith("./")) {
+    return /^[a-z]:[\\/]/i.test(text) ? { ok: false, error: "outside" } : { ok: false, error: "invalid-url" };
+  }
+  const segments = text.replace(/\\/g, "/").split("/").filter((seg) => seg !== "" && seg !== ".");
+  if (segments.length === 0 || segments.includes("..")) return { ok: false, error: "outside" };
+  const path = segments.join("/");
+  if (!isWorkspacePath(path)) return { ok: false, error: "outside" };
   if (path === "plan.md") return { ok: true, location: { kind: "plan" } };
   return { ok: true, location: { kind: "file", path } };
+}
+
+/** Is this a workspace-relative file path as the contract means it: non-empty, no "..", ".", or empty segment, not
+ *  absolute (no leading "/", no drive letter), no backslash or control character? Used for paths the host sends. */
+export function isWorkspacePath(path: unknown): path is string {
+  if (typeof path !== "string" || path.length === 0 || path.length > 4096) return false;
+  // eslint-disable-next-line no-control-regex
+  if (/[\\\x00-\x1f\x7f]/.test(path)) return false;
+  if (path.startsWith("/") || /^[a-zA-Z]:/.test(path)) return false;
+  return path.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..");
 }
 
 function toUrl(text: string): AddressResult {
@@ -195,6 +239,35 @@ export function initialTitle(location: ResourceLocation): string {
     case "new":
       return "New tab";
   }
+}
+
+// ---------- popup placement ----------
+
+export interface MenuPlacement {
+  left: number;
+  top: number;
+  /** The most height the menu may take at that spot; it scrolls inside it. */
+  maxHeight: number;
+}
+
+/**
+ * Where a popup menu of `size` goes for its `anchor` (a button's box) in a `viewport`: right edges aligned, kept
+ * inside the viewport horizontally, below the anchor when it fits there or when there is more room below than above,
+ * else above it. The height it may take is what is available on the chosen side.
+ */
+export function placeMenu(
+  anchor: { top: number; bottom: number; right: number },
+  size: { width: number; height: number },
+  viewport: { width: number; height: number },
+  gap = 4,
+  margin = 4,
+): MenuPlacement {
+  const left = Math.max(margin, Math.min(anchor.right - size.width, viewport.width - size.width - margin));
+  const below = Math.max(0, viewport.height - anchor.bottom - gap - margin);
+  const above = Math.max(0, anchor.top - gap - margin);
+  if (size.height <= below || below >= above) return { left, top: anchor.bottom + gap, maxHeight: below };
+  const height = Math.min(size.height, above);
+  return { left, top: anchor.top - gap - height, maxHeight: above };
 }
 
 /** The lower-cased extension of a file location ("" when none, or not a file). */

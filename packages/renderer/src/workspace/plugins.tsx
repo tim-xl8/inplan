@@ -9,13 +9,27 @@
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { extensionOf, type Disposable, type HostPluginDescriptor, type ResourceLocation, type TabContext, type ViewerPlugin, descriptorMatches } from "@inplan/core";
-import { realHostApi } from "../api";
+import { realHostApi, type I18nState } from "../api";
+import { translate } from "../i18n";
 import { renderMarkdown } from "../markdown";
+
+// ---------- translation (plugins draw with the DOM, so they can't call the useT hook) ----------
+
+type Translate = (key: string, vars?: Record<string, string | number>) => string;
+const ENGLISH: I18nState = { locale: "en", catalogs: {}, available: [], setLocale: () => {} };
+let tr: Translate = (key, vars) => translate(ENGLISH, key, vars);
+/** The shell hands its `useT` translator to the plugins, so their strings follow the active language. */
+export function setPluginTranslator(t: Translate | null): void {
+  tr = t ?? ((key, vars) => translate(ENGLISH, key, vars));
+}
 
 // ---------- icons (SVG strings; the tab shows them through <img>, so they never run as markup) ----------
 
+// The tab shows these through <img>, where CSS variables and currentColor don't reach, so the stroke is a literal:
+// the editor's own `--muted` (styles.css) as a fixed value. (An icon a plugin supplies chooses its own colors.)
+const ICON_STROKE = "#6f6857";
 const svg = (body: string): string =>
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#6f6857" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${ICON_STROKE}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
 
 export const ICONS = {
   plan: svg('<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>'),
@@ -37,12 +51,26 @@ export function iconSrc(icon: string | undefined): string | null {
 
 // ---------- helpers ----------
 
-/** A small "loading / failed" line in the tab's body. */
-function notice(host: HTMLElement, text: string, tone?: "error"): HTMLElement {
+/** A small "loading / failed" line in the tab's body. An error may offer a Retry; loading shows a spinner. */
+function notice(host: HTMLElement, text: string, tone?: "error" | "loading", retry?: () => void): HTMLElement {
   const el = document.createElement("div");
   el.className = tone === "error" ? "ap-ws-notice ap-ws-notice--error" : "ap-ws-notice";
-  el.textContent = text;
-  if (tone === "error") el.setAttribute("role", "alert");
+  if (tone === "loading") {
+    const spin = document.createElement("span");
+    spin.className = "ap-spinner-sm";
+    spin.setAttribute("aria-hidden", "true");
+    el.append(spin, " ");
+  }
+  el.append(text);
+  el.setAttribute("role", tone === "error" ? "alert" : "status");
+  if (tone === "error" && retry) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "ap-ws-notice-retry";
+    button.textContent = tr("ws.retry");
+    button.addEventListener("click", retry);
+    el.append(" ", button);
+  }
   host.replaceChildren(el);
   return el;
 }
@@ -50,25 +78,32 @@ function notice(host: HTMLElement, text: string, tone?: "error"): HTMLElement {
 async function readUrl(ctx: TabContext): Promise<string> {
   const loc = ctx.tab.location;
   const path = loc.kind === "plan" ? "plan.md" : loc.kind === "file" ? loc.path : null;
-  if (!path) throw new Error("This tab has no file to read.");
+  if (!path) throw new Error(tr("ws.err.noFile"));
   const answer = await ctx.host<{ url?: unknown }>({ op: "file.read", path });
-  if (!answer || typeof answer.url !== "string" || !answer.url) throw new Error("The file couldn't be opened.");
+  if (!answer || typeof answer.url !== "string" || !answer.url) throw new Error(tr("ws.err.cantOpenFile"));
   return answer.url;
 }
 
-/** Run an async render; drops the result once disposed. */
+/** Run an async render; drops the result once disposed. A failure says why and offers Retry (which runs it again). */
 function asyncRender(host: HTMLElement, ctx: TabContext, run: (alive: () => boolean) => Promise<(() => void) | void>): Disposable {
   let alive = true;
   let cleanup: (() => void) | void;
-  notice(host, "Loading…");
-  run(() => alive)
-    .then((c) => {
-      if (alive) cleanup = c;
-      else c?.();
-    })
-    .catch((err: unknown) => {
-      if (alive) notice(host, `${ctx.tab.title} couldn't be shown. ${err instanceof Error ? err.message : ""}`.trim(), "error");
-    });
+  const start = () => {
+    cleanup?.();
+    cleanup = undefined;
+    notice(host, tr("ws.loading"), "loading");
+    run(() => alive)
+      .then((c) => {
+        if (alive) cleanup = c;
+        else c?.();
+      })
+      .catch((err: unknown) => {
+        if (!alive) return;
+        const reason = err instanceof Error ? err.message : "";
+        notice(host, tr("ws.err.couldntShow", { title: ctx.tab.title, reason }).replace(/\s+/g, " ").trim(), "error", start);
+      });
+  };
+  start();
   return {
     dispose() {
       alive = false;
@@ -121,7 +156,7 @@ export const markdownPlugin: ViewerPlugin = {
     return asyncRender(host, ctx, async (alive) => {
       const url = await readUrl(ctx);
       const res = await fetch(url);
-      if (!res.ok) throw new Error(`The file couldn't be read (${res.status}).`);
+      if (!res.ok) throw new Error(tr("ws.err.cantReadFile", { status: res.status }));
       const text = await res.text();
       if (!alive()) return;
       const wrap = document.createElement("div");
@@ -150,7 +185,7 @@ function renderPlanEditor(host: HTMLElement): Disposable {
     hasApi = false;
   }
   if (!hasApi) {
-    notice(host, "plan.md can't open here: the editor isn't connected to this workspace.", "error");
+    notice(host, tr("ws.err.planUnavailable"), "error");
     return { dispose: () => host.replaceChildren() };
   }
   let root: Root | null = null;
@@ -261,14 +296,14 @@ export function hostPlugin(desc: HostPluginDescriptor): ViewerPlugin {
     render(host, ctx) {
       const loc = ctx.tab.location;
       if (loc.kind !== "url") {
-        notice(host, `${desc.label} opens web pages only.`, "error");
+        notice(host, tr("ws.err.webOnly", { label: desc.label }), "error");
         return { dispose: () => host.replaceChildren() };
       }
       return asyncRender(host, ctx, async (alive) => {
         const view = await ctx.host<{ url?: string | null; notice?: string }>({ op: "browser.view", url: loc.url });
         if (!alive()) return;
         if (!view || typeof view.url !== "string" || !view.url) {
-          notice(host, view?.notice || `${desc.label} can't show this page right now.`);
+          notice(host, view?.notice || tr("ws.err.cantShowNow", { label: desc.label }));
           return;
         }
         const f = frame(host, view.url, ctx.tab.title);
