@@ -12,3 +12,4 @@ export * from "./controlLog";
 export * from "./channel";
 export * from "./memoryBackend";
 export * from "./workspace/contract";
+export * from "./workspace/registry";

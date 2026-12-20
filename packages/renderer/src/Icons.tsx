@@ -173,3 +173,7 @@ export const IconImage = (): JSX.Element => (
     <polyline points="21 15 16 10 5 21" />
   </Glyph>
 );
+/** A small ×: close a tab. */
+export const IconClose = (): JSX.Element => (
+  <Glyph><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></Glyph>
+);

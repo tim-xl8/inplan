@@ -653,3 +653,79 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outlin
 @media (prefers-reduced-motion: reduce) {
   .ap-review-loading .ap-spinner-sm { animation: none; }
 }
+
+/* ---------- workspace shell (workspace/WorkspaceShell.tsx): tabs over viewer plugins ---------- */
+/* Fills its parent: the host gives the shell's container a definite height (e.g. the rest of a side panel). */
+.ap-ws { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg); color: var(--fg); }
+.ap-ws-strip { display: flex; align-items: flex-end; gap: 0; padding: 6px 6px 0; background: var(--paper); border-bottom: 1px solid var(--line-strong); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; user-select: none; -webkit-user-select: none; flex: 0 0 auto; }
+.ap-ws-strip::-webkit-scrollbar { display: none; }
+.ap-ws-tablist { display: flex; align-items: flex-end; min-width: 0; }
+/* Unselected tabs are flat, separated by a thin divider; the selected one is open at the bottom and joins the page. */
+.ap-ws-tab { position: relative; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 6px 0 10px; border-radius: 8px 8px 0 0; color: var(--muted); cursor: default; font-size: 12.5px; outline: none; }
+.ap-ws-tab::after { content: ""; position: absolute; right: 0; top: 8px; bottom: 8px; width: 1px; background: var(--line-strong); }
+.ap-ws-tab:hover:not(.ap-ws-tab--selected) { background: color-mix(in srgb, var(--bg) 55%, transparent); color: var(--fg); }
+.ap-ws-tab--selected { background: var(--bg); color: var(--fg); border: 1px solid var(--line-strong); border-bottom: 0; margin-bottom: -1px; height: 33px; z-index: 1; }
+.ap-ws-tab--selected::after, .ap-ws-tab:has(+ .ap-ws-tab--selected)::after, .ap-ws-tab:hover::after, .ap-ws-tab:has(+ .ap-ws-tab:hover)::after { display: none; }
+.ap-ws-tab:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.ap-ws-tab-icon { width: 14px; height: 14px; flex: 0 0 14px; }
+.ap-ws-tab-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-ws-badge { flex: 0 0 auto; font-size: 10px; line-height: 1; padding: 2px 4px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); }
+.ap-ws-tab[data-access="review"] .ap-ws-badge, .ap-ws-tab[data-access="user"] .ap-ws-badge { background: #f6eccb; color: var(--amber); }
+.ap-ws-tab-btn { flex: 0 0 18px; width: 18px; height: 18px; padding: 2px; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.ap-ws-tab-btn svg { width: 12px; height: 12px; }
+.ap-ws-tab-btn:hover { background: var(--line); }
+/* Narrow tabs keep ⌄ and × for the selected and hovered tab only, so the title keeps its room. */
+.ap-ws-tab--narrow .ap-ws-badge { display: none; }
+.ap-ws-tab--narrow:not(.ap-ws-tab--selected):not(:hover) .ap-ws-tab-btn { display: none; }
+.ap-ws-tab--narrow { padding-left: 8px; gap: 4px; }
+/* Right after the last tab; sticky (inline style) so it stays in view while the strip scrolls. */
+.ap-ws-newtab { height: 28px; width: 32px; margin-bottom: 2px; border: 0; border-radius: 6px; background: var(--paper); color: var(--muted); font: 18px/1 var(--sans); cursor: pointer; z-index: 2; }
+.ap-ws-newtab:hover { background: var(--line); color: var(--fg); }
+.ap-ws-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ap-ws-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.ap-ws-panel[hidden] { display: none; }
+.ap-ws-view { flex: 1; min-height: 0; overflow: auto; position: relative; display: flex; flex-direction: column; }
+/* The editor normally owns the viewport; inside a tab it fills the panel instead. */
+.ap-ws-plan { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ap-ws-plan .ap-app, .ap-ws-plan .ap-loading { height: 100%; }
+.ap-ws-frame { flex: 1; width: 100%; height: 100%; border: 0; background: #fff; }
+.ap-ws-markdown { padding: 24px 32px; }
+.ap-ws-image { flex: 1; display: flex; align-items: flex-start; justify-content: center; padding: 16px; overflow: auto; background: var(--paper); }
+.ap-ws-image img { max-width: 100%; height: auto; box-shadow: var(--shadow-sm); }
+.ap-ws-notice { padding: 10px 16px; color: var(--muted); font-size: 13px; }
+.ap-ws-notice--error { color: var(--danger); }
+.ap-ws-empty { margin: auto; padding: 24px; color: var(--muted); text-align: center; max-width: 360px; }
+/* New tab: an address field with plain suggestions below it. */
+.ap-ws-newpage { width: min(560px, 100% - 32px); margin: 48px auto 0; }
+.ap-ws-address { width: 100%; font: 14px var(--sans); padding: 9px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--fg); outline: none; }
+.ap-ws-address:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.ap-ws-error { color: var(--danger); font-size: 12.5px; padding: 6px 2px 0; }
+.ap-ws-suggestions { list-style: none; margin: 10px 0 0; padding: 0; }
+.ap-ws-suggestion { padding: 5px 12px; border-radius: 6px; font: 13px var(--mono); color: var(--fg); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-ws-suggestion--active { background: var(--accent-soft); }
+/* Tab menu */
+.ap-ws-menu { position: fixed; z-index: 50; width: 260px; padding: 5px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); font-size: 13px; }
+.ap-ws-menu-item { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.ap-ws-menu-item:hover, .ap-ws-menu-item:focus-visible { background: var(--accent-soft); outline: none; }
+.ap-ws-menu-item--danger { color: var(--danger); }
+.ap-ws-check { flex: 0 0 14px; width: 14px; color: var(--accent); text-align: center; }
+.ap-ws-menu-sep { height: 1px; margin: 4px 2px; background: var(--line); }
+.ap-ws-menu-heading { padding: 4px 8px 2px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.ap-ws-menu-label { display: flex; flex-direction: column; }
+.ap-ws-menu-hint { font-size: 11.5px; color: var(--muted); }
+.ap-ws-menu-text { padding: 6px 8px; color: var(--fg); }
+/* Toolbar (hidden until Show toolbar is checked, or the member starts commenting) */
+.ap-ws-toolbar { display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var(--line); background: var(--bg); flex: 0 0 auto; user-select: none; -webkit-user-select: none; }
+.ap-ws-tool { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--fg); font: 12.5px var(--sans); cursor: pointer; }
+.ap-ws-tool svg { width: 14px; height: 14px; }
+.ap-ws-tool:hover:not(:disabled) { background: var(--accent-soft); }
+.ap-ws-tool:disabled { opacity: 0.4; cursor: default; }
+.ap-ws-tool[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.ap-ws-zoom { min-width: 44px; font-variant-numeric: tabular-nums; }
+.ap-ws-toolsep { width: 1px; height: 16px; margin: 0 4px; background: var(--line-strong); }
+.ap-ws-toolspacer { flex: 1; }
+.ap-ws-find { width: 160px; font: 12.5px var(--sans); padding: 3px 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--bg); color: var(--fg); }
+.ap-ws-count { font-size: 12.5px; color: var(--muted); padding: 0 6px; }
+.ap-ws-sent { font-size: 12px; color: var(--accent); }
+.ap-ws-send { height: 26px; padding: 0 12px; border: 0; border-radius: 6px; background: var(--accent); color: #fbfaf6; font: 600 12.5px var(--sans); cursor: pointer; }
+.ap-ws-send:hover { background: var(--accent-press); }
