@@ -8,7 +8,7 @@
 // through the host (`google.open`).
 
 import type { Disposable, MenuItem, ResourceLocation, TabContext, ViewerPlugin } from "@inplan/core";
-import { fileExtension, makeFrame, openInNewWindow, showNotice, watchZoom } from "../shared";
+import { OPEN_IN_GOOGLE, fileExtension, makeFrame, openInNewWindow, showNotice, watchZoom } from "../shared";
 import { FRAME_SANDBOX, MSG, frameDocument, makeNonce } from "./frame";
 import { rendererScripts, type OfficeKind } from "./sources";
 
@@ -35,7 +35,6 @@ export function officeKind(location: ResourceLocation): OfficeKind | null {
 }
 
 const GOOGLE_APP: Record<OfficeKind, string> = { docx: "Google Docs", pptx: "Google Slides", xlsx: "Google Sheets" };
-export const OPEN_IN_GOOGLE = "open-in-google";
 
 const svg = (color: string, letter: string): string =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="3" y="2" width="18" height="20" rx="2" fill="${color}"/>` +
@@ -105,7 +104,10 @@ function render(host: HTMLElement, ctx: TabContext): Disposable {
     );
     frame.srcdoc = frameDocument(kind, scripts, makeNonce());
     host.replaceChildren(frame);
-  })().catch(fail);
+  })().catch((error) => {
+    console.warn("inplan office plugin:", error);
+    fail();
+  });
   return {
     dispose() {
       alive = false;

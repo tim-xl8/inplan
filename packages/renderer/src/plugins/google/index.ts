@@ -3,11 +3,16 @@
 // The google viewer plugin (contract.ts ViewerPlugin): Google Docs, Sheets and Slides links
 // (https://docs.google.com/{document,spreadsheets,presentation}/d/<id>/...) shown through Google's own embeddable
 // /preview page. The frame is Google's origin, never inplan's; nothing assumes the member is signed in to Google in
-// that frame, so a notice above it always offers "Open in Google", and if the frame fails to load the notice
-// becomes the whole view.
+// that frame, so a bar above it always offers "Open in Google".
+//
+// What can and can't be detected: a cross-origin frame can't be inspected, and browsers fire `load` even for the
+// page they show when Google refuses to be framed or asks for a sign-in (and iframes have no `error` event). So a
+// refused preview looks loaded, and the always-visible bar is the way out. The only failure seen from here is a
+// frame that never loads at all (no `load` within GOOGLE_LOAD_TIMEOUT_MS, e.g. the network is down): then the
+// message becomes the whole view.
 
 import type { Disposable, MenuItem, ResourceLocation, TabContext, ViewerPlugin } from "@inplan/core";
-import { makeFrame, openInNewWindow, showNotice, watchZoom } from "../shared";
+import { OPEN_IN_GOOGLE, makeFrame, openInNewWindow, showNotice, watchZoom } from "../shared";
 
 export type GoogleKind = "document" | "spreadsheets" | "presentation";
 
@@ -22,9 +27,8 @@ export interface GoogleDoc {
 
 /** Above any generic web plugin (a host's "*" browser plugin), below nothing that targets docs.google.com itself. */
 export const GOOGLE_SCORE = 150;
-/** If the preview hasn't loaded by then, Google probably refused it (sign-in, sharing, or framing). */
+/** If the frame hasn't fired `load` by then it never loaded (not the same as Google refusing it: see the header). */
 export const GOOGLE_LOAD_TIMEOUT_MS = 20_000;
-export const OPEN_IN_GOOGLE = "open-in-google";
 
 const LABEL: Record<GoogleKind, { doc: string; app: string }> = {
   document: { doc: "Google Doc", app: "Google Docs" },
@@ -111,18 +115,17 @@ function render(host: HTMLElement, ctx: TabContext): Disposable {
   host.replaceChildren(wrap);
 
   let done = false;
-  const refused = () => {
+  const neverLoaded = () => {
     if (done) return;
     done = true;
-    const notice = showNotice(host, `Google didn't show this ${label.doc} here. `, "error");
+    const notice = showNotice(host, `This ${label.doc} didn't load here. `, "error");
     notice.append(link(`Open in ${label.app}`, doc.openUrl));
   };
-  const timer = setTimeout(refused, GOOGLE_LOAD_TIMEOUT_MS);
+  const timer = setTimeout(neverLoaded, GOOGLE_LOAD_TIMEOUT_MS);
   frame.addEventListener("load", () => {
     done = true;
     clearTimeout(timer);
   });
-  frame.addEventListener("error", refused);
   const stopZoom = watchZoom(ctx, (zoom) => {
     if (zoom === 1) {
       frame.style.transform = "";

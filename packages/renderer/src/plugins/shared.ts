@@ -3,7 +3,10 @@
 // Small helpers the office and google viewer plugins share. They follow the workspace shell's conventions (the
 // `ap-ws-notice` / `ap-ws-frame` classes its stylesheet styles) without importing the shell.
 
-import type { Disposable, ResourceLocation, TabContext } from "@inplan/core";
+import type { ResourceLocation, TabContext } from "@inplan/core";
+
+/** The tab-menu item id both plugins use for "Open in Google …". */
+export const OPEN_IN_GOOGLE = "open-in-google";
 
 /** Lower-case extension of a file location's path ("" for anything else). */
 export function fileExtension(location: ResourceLocation): string {
@@ -36,14 +39,12 @@ export function makeFrame(title: string): HTMLIFrameElement {
   return f;
 }
 
-/** Follow the toolbar zoom. The shell's TabContext may offer `onChange` (zoom and tab are live getters); without
- *  it the zoom is read once at render. Returns a disposer. */
+/** Follow the toolbar zoom: `apply` runs now and again whenever the zoom changes (TabContext.onChange fires for any
+ *  change to the tab or zoom; `ctx.zoom` is a live getter). Returns a disposer. */
 export function watchZoom(ctx: TabContext, apply: (zoom: number) => void): () => void {
   let last = ctx.zoom;
   apply(last);
-  const onChange = (ctx as TabContext & { onChange?: (listener: () => void) => Disposable }).onChange;
-  if (typeof onChange !== "function") return () => {};
-  const sub = onChange.call(ctx, () => {
+  const sub = ctx.onChange(() => {
     if (ctx.zoom !== last) {
       last = ctx.zoom;
       apply(last);

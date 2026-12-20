@@ -47,6 +47,6 @@ export type {
 export { ReviewView } from "./review/ReviewView";
 export { createRadioWrightAdapter, type PageAdapter } from "./review/adapter";
 
-// Built-in viewer plugins for the workspace shell (contract in @inplan/core workspace/contract.ts).
-export { officePlugin, officeKind, type OfficeKind } from "./plugins/office";
-export { googlePlugin, parseGoogleUrl, type GoogleDoc, type GoogleKind } from "./plugins/google";
+// The Office and Google viewer plugins are NOT exported here: they are the package's "./plugins" entry
+// (src/plugins/index.ts), because the Office one loads its renderers through Vite-style `?raw` imports. A host that
+// doesn't use them (or doesn't bundle with Vite) never takes that requirement.

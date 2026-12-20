@@ -35,6 +35,17 @@ export function docxPreviewAsScript(esm: string): string {
 const cache = new Map<OfficeKind, Promise<string[]>>();
 
 async function load(kind: OfficeKind): Promise<string[]> {
+  try {
+    return await loadScripts(kind);
+  } catch (cause) {
+    throw new Error(
+      `The ${kind} renderer could not be loaded. The Office plugin needs a bundler that resolves "?raw" imports (Vite); see plugins/index.ts.`,
+      { cause },
+    );
+  }
+}
+
+async function loadScripts(kind: OfficeKind): Promise<string[]> {
   switch (kind) {
     case "docx": {
       // "docx-preview" resolves through its exports' import condition to dist/docx-preview.mjs.

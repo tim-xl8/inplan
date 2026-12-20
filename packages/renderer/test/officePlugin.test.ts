@@ -9,7 +9,8 @@ vi.mock("../src/plugins/office/sources", async (orig) => ({
   rendererScripts: vi.fn(async (kind: string) => [`/* renderer for ${kind} */`]),
 }));
 
-import { OFFICE_FAILED, OFFICE_RENDER_TIMEOUT_MS, OFFICE_SCORE, OPEN_IN_GOOGLE, looksLike, officeKind, officePlugin } from "../src/plugins/office";
+import { OFFICE_FAILED, OFFICE_RENDER_TIMEOUT_MS, OFFICE_SCORE, looksLike, officeKind, officePlugin } from "../src/plugins/office";
+import { OPEN_IN_GOOGLE } from "../src/plugins/shared";
 import { FRAME_SANDBOX, MSG } from "../src/plugins/office/frame";
 import { rendererScripts } from "../src/plugins/office/sources";
 
@@ -40,14 +41,15 @@ function makeCtx(path: string, answer: (req: HostRequest) => unknown = () => ({ 
     }) as TabContext["host"],
     setTitle: vi.fn(),
     startedCommenting: vi.fn(),
+    setCommentCount: vi.fn(),
+    onChange(l: () => void): Disposable {
+      listeners.add(l);
+      return { dispose: () => listeners.delete(l) };
+    },
     setZoom(z) {
       ctx.zoom = z;
       listeners.forEach((l) => l());
     },
-  };
-  (ctx as TestCtx & { onChange(l: () => void): Disposable }).onChange = (l) => {
-    listeners.add(l);
-    return { dispose: () => listeners.delete(l) };
   };
   return ctx;
 }
@@ -78,6 +80,7 @@ let host: HTMLElement;
 beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
+  vi.spyOn(console, "warn").mockImplementation(() => {}); // the plugin logs why a load failed
 });
 afterEach(() => {
   host.remove();
@@ -195,14 +198,20 @@ describe("office plugin: render", () => {
     expect(win.postMessage).toHaveBeenLastCalledWith({ type: MSG.zoom, zoom: 0.5 }, "*");
   });
 
-  it("works with a TabContext that has no onChange (zoom read once)", async () => {
+  it("sends a zoom that changed before the frame was ready inside the file message, and nothing before ready", async () => {
     mockFetch(PK);
-    const ctx = makeCtx("deck.pptx", undefined, 2);
-    delete (ctx as { onChange?: unknown }).onChange;
+    const ctx = makeCtx("deck.pptx", undefined, 1);
     officePlugin.render(host, ctx);
     const { win, say } = fakeFrameWindow(await frameIn(host));
+    ctx.setZoom(2); // the frame has not said ready: nothing to send it a zoom message yet
+    ctx.setZoom(1.5);
+    expect(win.postMessage).not.toHaveBeenCalled();
     say({ type: MSG.ready });
-    expect(win.postMessage.mock.calls[0]![0]).toMatchObject({ kind: "pptx", zoom: 2 });
+    expect(win.postMessage).toHaveBeenCalledTimes(1);
+    expect(win.postMessage.mock.calls[0]![0]).toMatchObject({ type: MSG.file, kind: "pptx", zoom: 1.5 });
+    ctx.setZoom(0.75); // from now on the frame is told
+    expect(win.postMessage).toHaveBeenLastCalledWith({ type: MSG.zoom, zoom: 0.75 }, "*");
+    expect(win.postMessage).toHaveBeenCalledTimes(2);
   });
 
   it("shows the error state when the frame can't render the file", async () => {
@@ -267,18 +276,82 @@ describe("office plugin: render", () => {
     expect(host.childNodes.length).toBe(0);
   });
 
-  it("drops a read that finishes after dispose", async () => {
-    let release!: (v: unknown) => void;
-    mockFetch(PK);
+  // Each step of the load is held until the test lets it go, so "after dispose" is exact, not a wait and a hope.
+  it("drops a read that finishes after dispose: no frame, no listener, no zoom watch, no timer", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const answer = deferred<{ url: string }>();
+    const scripts = deferred<string[]>();
+    const body = deferred<ArrayBuffer>();
+    const fetchFn = vi.fn(async () => ({ ok: true, status: 200, arrayBuffer: () => body.promise }) as unknown as Response);
+    vi.stubGlobal("fetch", fetchFn);
+    vi.mocked(rendererScripts).mockImplementationOnce(() => scripts.promise);
     const ctx = makeCtx("a.docx");
-    ctx.host = (() => new Promise((r) => (release = r))) as TabContext["host"];
+    ctx.host = (() => answer.promise) as TabContext["host"];
+    const addListener = vi.spyOn(window, "addEventListener");
     const d = officePlugin.render(host, ctx);
     d.dispose();
-    release({ url: "https://host.test/file" });
-    await new Promise((r) => setTimeout(r, 0));
+    answer.resolve({ url: "https://host.test/late" });
+    await vi.waitFor(() => expect(fetchFn).toHaveBeenCalledWith("https://host.test/late")); // the read went on
+    body.resolve(PK.slice().buffer);
+    scripts.resolve(["/* late renderer */"]);
+    await Promise.all([body.promise, scripts.promise]);
+    await vi.advanceTimersByTimeAsync(0); // every continuation of the load has now run
+    expect(host.querySelector("iframe")).toBeNull();
     expect(host.childNodes.length).toBe(0);
+    expect(addListener).not.toHaveBeenCalledWith("message", expect.anything());
+    expect(ctx.listeners.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not report a failure for a load that fails after dispose", async () => {
+    const answer = deferred<{ url: string }>();
+    const ctx = makeCtx("a.docx");
+    ctx.host = (() => answer.promise) as TabContext["host"];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const d = officePlugin.render(host, ctx);
+    d.dispose();
+    answer.reject(new Error("denied"));
+    await vi.waitFor(() => expect(warn).toHaveBeenCalled()); // logged, but...
+    expect(host.childNodes.length).toBe(0); // ...no error notice painted into the disposed tab
+  });
+
+  it("with a live frame, a dispose stops the render timeout and ignores a late error message", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    mockFetch(PK);
+    const ctx = makeCtx("a.docx");
+    const d = officePlugin.render(host, ctx);
+    const { say } = fakeFrameWindow(await frameIn(host));
+    say({ type: MSG.ready });
+    expect(vi.getTimerCount()).toBe(1); // the render timeout is running
+    d.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(OFFICE_RENDER_TIMEOUT_MS * 2);
+    expect(host.childNodes.length).toBe(0);
+    say({ type: MSG.error }); // a message that was already on its way
+    say({ type: MSG.rendered });
+    expect(host.childNodes.length).toBe(0);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("explains why the renderers could not load, in the console, and shows the error state", async () => {
+    mockFetch(PK);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.mocked(rendererScripts).mockRejectedValueOnce(new Error("The docx renderer could not be loaded. The Office plugin needs a bundler that resolves \"?raw\" imports (Vite)"));
+    officePlugin.render(host, makeCtx("a.docx"));
+    await vi.waitFor(() => expect(host.textContent).toBe(OFFICE_FAILED));
+    expect(String(warn.mock.calls[0]![1])).toMatch(/\?raw.*Vite/);
   });
 });
+
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 describe("office plugin: menu", () => {
   it.each([

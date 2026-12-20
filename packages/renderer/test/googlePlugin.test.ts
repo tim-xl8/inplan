@@ -3,7 +3,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Disposable, ResourceLocation, TabContext, TabState } from "@inplan/core";
-import { GOOGLE_LOAD_TIMEOUT_MS, GOOGLE_SCORE, OPEN_IN_GOOGLE, googlePlugin, parseGoogleUrl } from "../src/plugins/google";
+import { GOOGLE_LOAD_TIMEOUT_MS, GOOGLE_SCORE, googlePlugin, parseGoogleUrl } from "../src/plugins/google";
+import { OPEN_IN_GOOGLE } from "../src/plugins/shared";
 
 const ID = "1AbCdEfGhIjKlMnOpQrStUvWxYz_0123456789-ab";
 const url = (u: string): ResourceLocation => ({ kind: "url", url: u });
@@ -17,6 +18,7 @@ function makeCtx(link: string, title = link, zoom = 1) {
     host: vi.fn(async () => undefined) as unknown as TabContext["host"],
     setTitle: vi.fn(),
     startedCommenting: vi.fn(),
+    setCommentCount: vi.fn(),
     onChange(l: () => void): Disposable {
       listeners.add(l);
       return { dispose: () => listeners.delete(l) };
@@ -70,8 +72,40 @@ describe("google plugin: links", () => {
     "https://docs.google.com/document/d/short/edit",
     `https://docs.google.com/document/d/${ID}/../../forms/d/x`,
     "not a url",
+    // Account prefixes: only /u/<digits>/, once.
+    `https://docs.google.com/document/u/abc/d/${ID}/edit`,
+    `https://docs.google.com/document/u//d/${ID}/edit`,
+    `https://docs.google.com/document/u/1/u/2/d/${ID}/edit`,
+    `https://docs.google.com/document/u/1/${ID}/edit`,
+    // Encoded traversal, a dot in the id, no /d/ segment, an id with other characters after it.
+    `https://docs.google.com/document/d/${ID}%2f..%2fforms`,
+    `https://docs.google.com/document/d/${ID}%2e%2e/edit`,
+    "https://docs.google.com/document/d/abcdefghij.klmnop/edit",
+    `https://docs.google.com/document/${ID}/edit`,
+    `https://docs.google.com/spreadsheets/${ID}`,
+    `https://docs.google.com/document/d/${ID}!/edit`,
   ])("does not take %s", (link) => {
     expect(googlePlugin.match(url(link))).toBe(0);
+  });
+
+  it.each([
+    // The link in Google's own app: as given, normalised by URL (host lowercased, default port dropped), fragment kept.
+    [`https://docs.google.com/document/d/${ID}/edit#heading=h.x`, `https://docs.google.com/document/d/${ID}/edit#heading=h.x`],
+    [`https://DOCS.google.com/document/d/${ID}/edit`, `https://docs.google.com/document/d/${ID}/edit`],
+    [`https://docs.google.com:443/presentation/d/${ID}/edit#slide=id.p2`, `https://docs.google.com/presentation/d/${ID}/edit#slide=id.p2`],
+    [`https://docs.google.com/document/u/2/d/${ID}/edit?usp=sharing`, `https://docs.google.com/document/u/2/d/${ID}/edit?usp=sharing`],
+  ])("opens %s in Google as %s", (link, open) => {
+    expect(parseGoogleUrl(link)?.openUrl).toBe(open);
+  });
+
+  it.each([
+    [`https://docs.google.com/spreadsheets/d/${ID}/edit?gid=abc`, `https://docs.google.com/spreadsheets/d/${ID}/preview`],
+    [`https://docs.google.com/spreadsheets/d/${ID}/edit?gid=1x`, `https://docs.google.com/spreadsheets/d/${ID}/preview`],
+    [`https://docs.google.com/spreadsheets/d/${ID}/edit#gid=abc`, `https://docs.google.com/spreadsheets/d/${ID}/preview`],
+    [`https://docs.google.com/spreadsheets/d/${ID}/edit?gid=`, `https://docs.google.com/spreadsheets/d/${ID}/preview`],
+    [`https://docs.google.com/document/d/${ID}/edit?gid=5`, `https://docs.google.com/document/d/${ID}/preview`],
+  ])("drops a sheet tab that is not a number: %s", (link, preview) => {
+    expect(parseGoogleUrl(link)?.previewUrl).toBe(preview);
   });
 
   it("does not take files, plan.md or a new tab", () => {
@@ -122,27 +156,36 @@ describe("google plugin: render", () => {
     expect(ctx.setTitle).not.toHaveBeenCalled();
   });
 
-  it("shows a notice with an Open in Google link when the preview never loads", () => {
+  it("shows a notice with an Open in Google link when the frame never loads", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     googlePlugin.render(host, makeCtx(`https://docs.google.com/document/d/${ID}/edit`));
     vi.advanceTimersByTime(GOOGLE_LOAD_TIMEOUT_MS + 1);
     expect(host.querySelector("iframe")).toBeNull();
     const alert = host.querySelector('[role="alert"]')!;
-    expect(alert.textContent).toContain("Google didn't show this Google Doc here.");
+    expect(alert.textContent).toContain("This Google Doc didn't load here.");
     expect(alert.querySelector("a")?.getAttribute("href")).toBe(`https://docs.google.com/document/d/${ID}/edit`);
   });
 
-  it("shows the notice when the frame errors, and keeps the frame once it loaded", () => {
+  // A browser fires `load` for whatever the frame ends up showing, Google's refusal page included, and iframes have no
+  // `error` event: so a loaded frame is kept, and the bar above it (always there) is the way out.
+  it("keeps the frame and its Open in Google bar once it fired load, however long it then takes", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     googlePlugin.render(host, makeCtx(link));
     host.querySelector("iframe")!.dispatchEvent(new Event("load"));
     vi.advanceTimersByTime(GOOGLE_LOAD_TIMEOUT_MS * 2);
     expect(host.querySelector("iframe")).not.toBeNull();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector("a")?.textContent).toBe("Open in Google Sheets");
+  });
 
-    const h2 = document.createElement("div");
-    googlePlugin.render(h2, makeCtx(link));
-    h2.querySelector("iframe")!.dispatchEvent(new Event("error"));
-    expect(h2.querySelector('[role="alert"]')).not.toBeNull();
+  it("does not act on an error event: there is no such signal to detect a refusal by", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    googlePlugin.render(host, makeCtx(link));
+    host.querySelector("iframe")!.dispatchEvent(new Event("error"));
+    expect(host.querySelector("iframe")).not.toBeNull();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    vi.advanceTimersByTime(GOOGLE_LOAD_TIMEOUT_MS + 1); // and still only the missing load gives it up
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
   });
 
   it("applies and follows the toolbar zoom", () => {
@@ -150,10 +193,17 @@ describe("google plugin: render", () => {
     googlePlugin.render(host, ctx);
     const frame = host.querySelector("iframe")!;
     expect(frame.style.transform).toBe("scale(1.5)");
+    expect(frame.style.transformOrigin).toBe("0 0");
     expect(frame.style.width).toMatch(/^66\.66/);
-    ctx.setZoom(1);
+    expect(frame.style.height).toBe(frame.style.width);
+    ctx.setZoom(2);
+    expect(frame.style.transform).toBe("scale(2)");
+    expect(frame.style.width).toBe("50%");
+    expect(frame.style.height).toBe("50%");
+    ctx.setZoom(1); // back to exactly 100% after a non-1 value: the frame fills the box again
     expect(frame.style.transform).toBe("");
     expect(frame.style.width).toBe("100%");
+    expect(frame.style.height).toBe("100%");
   });
 
   it("explains itself for a location it doesn't take", () => {
