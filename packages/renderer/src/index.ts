@@ -52,3 +52,7 @@ export { createRadioWrightAdapter, type PageAdapter } from "./review/adapter";
 export { WorkspaceShell, ZOOM_STEPS, type WorkspaceShellProps } from "./workspace/WorkspaceShell";
 export { defaultBuiltins, markdownPlugin, imagePlugin, htmlPlugin, pdfPlugin, hostPlugin } from "./workspace/plugins";
 export { HostBridge, HostRequestError, REQUEST_TIMEOUT_MS } from "./workspace/bridge";
+
+// The Office and Google viewer plugins are NOT exported here: they are the package's "./plugins" entry
+// (src/plugins/index.ts), because the Office one loads its renderers through Vite-style `?raw` imports. A host that
+// doesn't use them (or doesn't bundle with Vite) never takes that requirement.
