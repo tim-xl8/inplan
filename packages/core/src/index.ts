@@ -11,3 +11,4 @@ export * from "./diff";
 export * from "./controlLog";
 export * from "./channel";
 export * from "./memoryBackend";
+export * from "./workspace/contract";
