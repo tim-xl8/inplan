@@ -30,7 +30,11 @@
     "@inplan/core": "0.0.0",
     "codemirror": "^6.0.1",
     "dayjs": "^1.11.21",
-    "markdown-it": "^14.1.0"
+    "docx-preview": "0.4.1",
+    "jszip": "3.10.1",
+    "markdown-it": "^14.1.0",
+    "pptx-preview": "1.0.7",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "peerDependencies": {
     "react": "^18.3.1",
