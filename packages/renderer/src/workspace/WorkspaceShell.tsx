@@ -410,7 +410,12 @@ export function WorkspaceShell({ hostOrigin, hostWindow, builtins = defaultBuilt
   useLayoutEffect(() => {
     const el = stripRef.current;
     if (!el) return;
-    const measure = () => setStripWidth(el.clientWidth);
+    const measure = () => {
+      // clientWidth includes the strip's padding; tabs only get the content box.
+      const cs = getComputedStyle(el);
+      const pad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      setStripWidth(Math.max(0, el.clientWidth - pad));
+    };
     measure();
     const RO = (globalThis as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
     const ro = RO ? new RO(measure) : null;
