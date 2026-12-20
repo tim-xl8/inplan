@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import type { WebTarget } from "./types";
+import { isSidecarPath, readSidecarMeta, SIDECAR_SUFFIX } from "./workspace/sidecar";
 
 /**
  * Review documents: a page (an HTML file or a URL) reviewed with element comments.
@@ -15,8 +16,10 @@ export const REVIEW_SUFFIX = ".review.html";
 /** Attribute on the wrapper's iframe that holds the artifact's source, the one place readers look. */
 export const REVIEW_SRC_ATTR = "data-inplan-src";
 
+/** A document the page review view opens: a review document (`*.review.html`) or a sidecar (`*.inplan.md`,
+ *  workspace/sidecar.ts), whose comments are about the resource it names. */
 export function isReviewPath(path: string): boolean {
-  return path.toLowerCase().endsWith(REVIEW_SUFFIX);
+  return path.toLowerCase().endsWith(REVIEW_SUFFIX) || isSidecarPath(path);
 }
 
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -101,4 +104,20 @@ export function setReviewSrc(body: string, src: string): string {
   return body
     .replace(SRC_RE, () => `${REVIEW_SRC_ATTR}="${escaped}"`)
     .replace(/(<iframe\b[^>]*?\s)src="[^"]*"/, (_match, prefix: string) => `${prefix}src="${escaped}"`);
+}
+
+/**
+ * The source the review view shows for the document at `path` (its path as the host names it: absolute on the
+ * desktop, workspace-relative in a hosted workspace). A sidecar of a web page gives its front matter's http(s)
+ * `source`; a sidecar of a file gives the file beside it, by name, relative to the sidecar's folder like any review
+ * source (so a moved or hand-edited `source:` can't point the view elsewhere); a review document reads its iframe.
+ */
+export function readReviewSource(path: string, body: string): string | null {
+  if (!isSidecarPath(path)) return readReviewSrc(body);
+  const source = readSidecarMeta(body).source;
+  if (source && /^https?:\/\//i.test(source)) return source;
+  const slashed = path.replace(/\\/g, "/");
+  if (/(^|\/)\.ap-plan\/web\/url_[^/]*$/.test(slashed)) return null; // a web sidecar without a usable URL
+  const name = slashed.split("/").pop()!.slice(0, -SIDECAR_SUFFIX.length);
+  return name || null;
 }

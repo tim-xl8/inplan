@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Chooses the editor for the document the window opened: a review document (`*.review.html`) gets
-// the page review view; anything else gets `children`, the Markdown editor, untouched.
+// Chooses the editor for the document the window opened: a review document (`*.review.html`) or a sidecar
+// (`*.inplan.md`) gets the page review view; anything else gets `children`, the Markdown editor, untouched.
 
 import { useCallback, useEffect, useRef, useState, type JSX, type ReactNode } from "react";
-import { LogEventType, isReviewPath, parse, readReviewSrc, serialize, type ParsedDocument } from "@inplan/core";
+import { LogEventType, isReviewPath, parse, readReviewSource, serialize, type ParsedDocument } from "@inplan/core";
 import { hostApi, type Api, type DocPayload, type ProfileState } from "../api";
 import { ReviewView } from "./ReviewView";
 
@@ -66,7 +66,7 @@ function ReviewApp({ payload }: { payload: DocPayload }): JSX.Element {
     };
   }, [api]);
 
-  const src = doc ? readReviewSrc(doc.body) : null;
+  const src = doc ? readReviewSource(payload.path, doc.body) : null;
   useEffect(() => {
     setResult(null);
     if (!src) return;

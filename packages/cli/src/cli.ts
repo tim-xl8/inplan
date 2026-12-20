@@ -17,6 +17,7 @@ import {
   FsControlChannel,
   FsDocumentStore,
   hashBody,
+  isSidecarPath,
   type LogEntry,
   LogEventType,
   parse,
@@ -50,6 +51,7 @@ import { awaitReopen, onceAtATime, wakePredicate, waitForActions } from "./wait"
 import { versionFromModule } from "./version";
 import { toolActivityText } from "./relayActivity";
 import { ensureDocFile } from "./ensureDoc";
+import { defaultReviewFile, ensureSidecarFile, migrateReviews, workspaceRootFor } from "./sidecarDoc";
 import { trackCli } from "./telemetry";
 import { electronInstallTimeoutMs, electronBinaryOnDisk, resolveElectronBinary, runElectronInstaller } from "./electronRuntime";
 
@@ -3307,14 +3309,15 @@ export async function main(): Promise<void> {
   // — for hosts that start the agent's next turn themselves (see waitCycle).
   const handoff = (cmd === "open" || cmd === "wait") && hasFlag(args, "handoff");
 
-  if (!cmd || !["open", "wait", "signal", "message", "comment", "relay", "status", "promote", "demote", "upload", "asset-upload", "review"].includes(cmd)) {
+  if (!cmd || !["open", "wait", "signal", "message", "comment", "relay", "status", "promote", "demote", "upload", "asset-upload", "review", "migrate-reviews"].includes(cmd)) {
     process.stderr.write(
       "usage: inplan open  <file> [--model NAME] [--handoff]   (create/open a local plan in the editor)\n" +
         "       inplan wait   <file|--remote DOC_ID> [--model NAME] [--cursor N] [--confirmed-comment-deletion=a,b] [--handoff] [--done] [--reload]\n" +
         "       inplan signal <file|--remote DOC_ID> [--done] [--reload]\n" +
         '       inplan message <file> "your message"   (relay a note to the editor status bar)\n' +
         "       inplan comment <file> (--parent-id <id>|--doc|--span \"text\"|--web-target <json>) --text \"...\" [--model NAME] [--may-resolve] [--question <json>]\n" +
-        "       inplan review <name>.review.html --src <url|path> [--title T]   (create or re-point a page review document)\n" +
+        "       inplan review [<name>.review.html|<sidecar>.inplan.md] --src <url|path> [--title T] [--root DIR]   (create or re-point a page review; no file: the URL's .ap-plan/web sidecar)\n" +
+        "       inplan migrate-reviews [<legacy review>...] [--root DIR]   (copy legacy .ap-plan/reviews documents into .inplan.md sidecars)\n" +
         "       inplan relay [--hook <kind> | --text <s> [--activity]]   (agent-hook → editor; resolves the active doc)\n" +
         "       inplan status  <file>\n" +
         "       inplan upload  <file> [--org <slug>] [--repo <name>] [--path <p>] [--evict-lru]   (Collaborate on Cloud)\n" +
@@ -3357,9 +3360,34 @@ export async function main(): Promise<void> {
     return;
   }
 
+  // `migrate-reviews` takes the workspace (--root, else found from the CWD) and optional legacy files.
+  if (cmd === "migrate-reviews") {
+    doMigrateReviews(args);
+    return;
+  }
+
+  // `review --src <url>` without a file comments on the page in its sidecar, named from the URL.
+  let fileArg = argv[1];
+  if (cmd === "review" && (!fileArg || fileArg.startsWith("--"))) {
+    const src = getFlag(args, "src");
+    if (!src) {
+      process.stderr.write("inplan review: usage: inplan review [<name>.review.html|<sidecar>.inplan.md] --src <url|path> [--title T] [--root DIR]\n");
+      process.exit(64);
+    }
+    try {
+      fileArg = defaultReviewFile(src, process.cwd(), getFlag(args, "root"));
+    } catch (err) {
+      if (err instanceof ReviewDocError) {
+        process.stderr.write(`${err.message}\n`);
+        process.exit(64);
+      }
+      throw err;
+    }
+  }
+
   // Resolve to an absolute path up front so the CLI and the editor it spawns
   // compute the same sidecar key (the editor resolves its arg against its own CWD).
-  const file = argv[1] ? resolve(argv[1]) : argv[1];
+  const file = fileArg ? resolve(fileArg) : fileArg;
   if (!file) {
     process.stderr.write(`inplan ${cmd}: missing <file>\n`);
     process.exit(64);
@@ -3461,7 +3489,12 @@ export async function main(): Promise<void> {
     }
     try {
       const existing = existsSync(file) ? readFileSync(file, "utf8") : null;
-      const { text: nextText, created } = buildReviewDoc(file, existing, { src, ...(getFlag(args, "title") ? { title: getFlag(args, "title")! } : {}) });
+      const { text: nextText, created } = buildReviewDoc(file, existing, {
+        src,
+        ...(getFlag(args, "title") ? { title: getFlag(args, "title")! } : {}),
+        created: new Date().toISOString(),
+        opener: "agent",
+      });
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, nextText);
       output({ status: created ? "created" : "updated", file, src });
@@ -3544,14 +3577,27 @@ export async function main(): Promise<void> {
   }
 
   if (cmd === "open") {
-    const created = ensureDocFile(file); // a fresh path → create an empty doc, so open-then-fill works without a separate write
+    // A fresh path → create an empty doc, so open-then-fill works without a separate write. A file's sidecar
+    // (<file>.inplan.md) starts with its front matter instead; a web page's must come from `inplan review --src`.
+    let created: boolean;
+    try {
+      created = isSidecarPath(file)
+        ? ensureSidecarFile(file, { created: new Date().toISOString(), opener: model ? "agent" : "member" })
+        : ensureDocFile(file);
+    } catch (err) {
+      if (err instanceof ReviewDocError) {
+        process.stderr.write(`inplan ${err.message}\n`);
+        process.exit(64);
+      }
+      throw err;
+    }
     const p = docPaths(file);
     mkdirSync(p.controlDir, { recursive: true });
     // An agent (it named its model) just created this document and is about to write the first
     // draft. Logged BEFORE the editor launches so its first load sees it: the editor then says the
     // agent may be drafting instead of showing a bare empty page. A document the human created —
     // an existing file, a terminal `open` without --model, the app's New Doc — gets no entry.
-    if (created && model) await new FsControlChannel(p).append({ actor: "agent", type: LogEventType.DraftPending, payload: { model } });
+    if (created && model && !isSidecarPath(file)) await new FsControlChannel(p).append({ actor: "agent", type: LogEventType.DraftPending, payload: { model } });
     // Record this local doc's path in its status so the agent-console relay can resolve
     // "the doc being worked on in this CWD" later (doesn't disturb a cloud-promoted status).
     const st = readStatus(p.statusPath);
@@ -3583,6 +3629,21 @@ export async function main(): Promise<void> {
   // and the agent edits between runs rather than during one.
   // A handoff never waits, so there is nothing for the live fill to watch.
   await waitCycle(fsBackend(file), explicitCursor, confirmed, model, gate, localWaitOptions(handoff));
+}
+
+/** `inplan migrate-reviews [<file>...] [--root DIR]`: copy legacy review documents into sidecars (sidecarDoc.ts).
+ *  Prints one JSON result; exits 1 when any document could not be migrated. */
+function doMigrateReviews(args: string[]): void {
+  const rootFlag = getFlag(args, "root");
+  const root = rootFlag ? resolve(rootFlag) : workspaceRootFor(process.cwd());
+  const files: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--root") i++;
+    else if (!args[i]!.startsWith("--")) files.push(resolve(args[i]!));
+  }
+  const results = migrateReviews(root, files);
+  output({ status: results.some((r) => r.status === "error") ? "partial" : "migrated", root, results });
+  if (results.some((r) => r.status === "error")) exitAfterFlush(1);
 }
 
 /** The waitCycle options for a local `open`/`wait`: a handoff never waits, so it has no live fill;

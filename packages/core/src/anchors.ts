@@ -139,6 +139,14 @@ export function unwrapAnchors(body: string, ids: Set<string>): string {
   return unwrapWhere(body, (id) => lower.has(id));
 }
 
+/** The plain text a span comment's anchor covers (`[text](#cmt-id)` -> "text", inner anchors unwrapped), or
+ *  null when the body has no anchor for `id`. Ids match case-insensitively. */
+export function anchorText(body: string, id: string): string | null {
+  const wanted = id.toLowerCase();
+  const found = findAnchor(body, (x) => x === wanted);
+  return found ? stripAnchors(found.text) : null;
+}
+
 /** Unwrap EVERY comment anchor — `[text](#cmt-id)` → `text` — regardless of id.
  *
  *  For rendering a span of the body as PLAIN TEXT, where the anchor is noise rather than content.

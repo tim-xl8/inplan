@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { parse, serialize, createReviewBody, type Comment, type WebTarget } from "@inplan/core";
+import { parse, serialize, createReviewBody, createSidecar, type Comment, type WebTarget } from "@inplan/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setApiOverride, type Api } from "../src/api";
 import { createMemoryApi } from "../src/memoryApi";
@@ -43,6 +43,27 @@ describe("ReviewGate", () => {
     expect(screen.queryByText("markdown editor")).toBeNull();
     expect(screen.getByText(/Balance/)).toBeTruthy();
     await waitFor(() => expect(document.querySelector("iframe")?.getAttribute("src")).toBe("http://localhost:8000/a.html")); // framed as is, view only
+  });
+
+  it("opens the review view for a web page's sidecar (.inplan.md), framing its front matter's URL", async () => {
+    const text = serialize({ ...parse(createSidecar({ kind: "url", url: "http://localhost:8000/a.html" }, { created: "2026-12-01T00:00:00Z" })), comments: [comment] });
+    open(text, "/w/.ap-plan/web/url_localhost_8000_0123456789ab.inplan.md");
+    await waitFor(() => expect(document.querySelector(".ap-review-window")).toBeTruthy());
+    expect(screen.queryByText("markdown editor")).toBeNull();
+    expect(screen.getByText(/Balance/)).toBeTruthy();
+    await waitFor(() => expect(document.querySelector("iframe")?.getAttribute("src")).toBe("http://localhost:8000/a.html"));
+  });
+
+  it("asks the host for the file beside a file's sidecar", async () => {
+    const asked: string[] = [];
+    open(createSidecar({ kind: "file", path: "docs/a.html" }, { created: "2026-12-01T00:00:00Z" }), "/w/docs/a.html.inplan.md", (api) => {
+      api.reviewPage = async (src) => {
+        asked.push(src);
+        return { url: "http://127.0.0.1:6181/x?t=y" };
+      };
+    });
+    await waitFor(() => expect(asked).toEqual(["a.html"]));
+    expect(document.querySelector(".ap-review-window")).toBeTruthy();
   });
 
   it("retries a failed document load without opening the Markdown editor", async () => {

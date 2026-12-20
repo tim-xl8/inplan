@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parse, readReviewSrc, serialize } from "@inplan/core";
+import { parse, readReviewSrc, readSidecarMeta, serialize, sidecarPath } from "@inplan/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { addComment, AddCommentError } from "../src/commentAdd";
 import { buildReviewDoc, ReviewDocError } from "../src/reviewDoc";
@@ -61,6 +61,31 @@ describe("inplan review (built CLI)", () => {
     expect(final.body).toContain(` src="${nextSrc}"`);
     expect(final.body).toContain("<title>Screens &amp; notes</title>");
     expect(final.comments).toEqual(beforeUpdate.comments);
+  });
+
+  it("puts a page's comments in its .ap-plan/web sidecar when no file is named, and keeps them on re-point", () => {
+    mkdirSync(join(home, ".ap-plan"));
+    const created = run("review", "--src", src);
+    expect(created.status, created.error?.message ?? created.stderr).toBe(0);
+    const file = join(home, ...sidecarPath({ kind: "url", url: src })!.split("/"));
+    expect(JSON.parse(created.stdout)).toMatchObject({ status: "created", file, src });
+    expect(readSidecarMeta(readFileSync(file, "utf8"))).toMatchObject({ source: src, access: "agent" });
+
+    const commented = run("comment", file, "--web-target", JSON.stringify(target), "--text", "Make this larger.");
+    expect(commented.status, commented.error?.message ?? commented.stderr).toBe(0);
+    const again = run("review", file, "--src", "https://example.test/preview.html?v=2");
+    expect(again.status, again.error?.message ?? again.stderr).toBe(0);
+    const doc = readFileSync(file, "utf8");
+    expect(readSidecarMeta(doc).source).toBe("https://example.test/preview.html?v=2");
+    expect(parse(doc).comments).toMatchObject([{ anchor: "doc", text: "Make this larger.", target }]);
+  });
+
+  it("won't open a web page's sidecar that doesn't exist, since its URL is unknown", () => {
+    const file = join(home, ".ap-plan", "web", "url_a.com_0123456789ab.inplan.md");
+    const r = run("open", file);
+    expect(r.status).toBe(64);
+    expect(r.stderr).toContain("inplan review --src");
+    expect(existsSync(file)).toBe(false);
   });
 
   it("requires --src before creating any parent directories", () => {
