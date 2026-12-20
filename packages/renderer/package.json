@@ -12,6 +12,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./plugins": {
+      "types": "./dist/plugins.d.ts",
+      "import": "./dist/plugins.js"
+    },
     "./styles.css": "./src/styles.css",
     "./e2e": "./e2e/index.ts"
   },
@@ -20,7 +24,7 @@
     "src/styles.css"
   ],
   "scripts": {
-    "build": "tsup src/index.ts --format esm --dts --clean",
+    "build": "tsup --entry.index src/index.ts --entry.plugins src/plugins/index.ts --format esm --dts --clean",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -30,7 +34,11 @@
     "@inplan/core": "0.0.0",
     "codemirror": "^6.0.1",
     "dayjs": "^1.11.21",
-    "markdown-it": "^14.1.0"
+    "docx-preview": "0.4.1",
+    "jszip": "3.10.1",
+    "markdown-it": "^14.1.0",
+    "pptx-preview": "1.0.7",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "peerDependencies": {
     "react": "^18.3.1",
