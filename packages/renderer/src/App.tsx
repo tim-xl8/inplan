@@ -41,7 +41,7 @@ import { SourceToolbar } from "./SourceToolbar";
 import { StatusBar } from "./StatusBar";
 import { ProfileMenu } from "./ProfileMenu";
 import { AgentIndicator } from "./AgentIndicator";
-import { IconBack, IconForward, IconUp, IconDown, IconZoomOut, IconZoomIn, IconFind, IconComment, IconSave, IconFinishTurn, IconRevealArchive, IconComplete, IconReopen, IconPencil } from "./Icons";
+import { IconBack, IconForward, IconUp, IconDown, IconZoomOut, IconZoomIn, IconFind, IconComment, IconSave, IconFinishTurn, IconClose, IconRevealArchive, IconComplete, IconReopen, IconPencil } from "./Icons";
 import { RelativeTime } from "./RelativeTime";
 import { AuthorChip } from "./Avatar";
 import { QuitDialog } from "./QuitDialog";
@@ -470,7 +470,7 @@ export function App(props: EditorProps = {}): JSX.Element {
     if (!overlayComments) return;
     const dismiss = (event: MouseEvent) => {
       const target = event.target;
-      if (!(target instanceof Node) || railRef.current?.contains(target) || (target instanceof Element && target.closest(".ap-rendered [data-cmt]"))) return;
+      if (!(target instanceof Node) || railRef.current?.contains(target) || (target instanceof Element && target.closest(".ap-rendered [data-cmt], .ap-status-comments"))) return;
       setCommentOverlay(false);
     };
     document.addEventListener("click", dismiss, true);
@@ -2927,6 +2927,11 @@ export function App(props: EditorProps = {}): JSX.Element {
                     <IconRevealArchive />
                   </button>
                 )}
+                {overlayComments && (
+                  <button type="button" className="ap-iconbtn" title={t("rail.close")} aria-label={t("rail.close")} onClick={() => setCommentOverlay(false)}>
+                    <IconClose />
+                  </button>
+                )}
               </div>
             </div>
             {visible.map((o, i) => (
@@ -2971,6 +2976,7 @@ export function App(props: EditorProps = {}): JSX.Element {
         messages={agentMessages}
         canTakeBack={agentLocked}
         onTakeBack={takeBackControl}
+        comments={panes === 1 && ordered.length > 0 ? { count: visible.length, open: overlayComments, onToggle: () => setCommentOverlay((v) => !v) } : undefined}
       />
     </div>
   );

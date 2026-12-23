@@ -23,6 +23,7 @@ export function StatusBar({
   messages,
   canTakeBack,
   onTakeBack,
+  comments,
 }: {
   modeLabelKey: string;
   status: string;
@@ -31,6 +32,8 @@ export function StatusBar({
   messages: { text: string; ts: string }[];
   canTakeBack: boolean;
   onTakeBack: () => void;
+  /** One pane shows no comments of its own: this opens them over the document, those on the whole document included. */
+  comments?: { count: number; open: boolean; onToggle: () => void };
 }): JSX.Element {
   const t = useT();
   // The window has two internal modes: "auto" tracks the turn (open while the agent holds it,
@@ -86,6 +89,12 @@ export function StatusBar({
       {dirty && <span className="ap-status-dirty"> · {t("status.unsaved")}</span>}
 
       <span className="ap-spacer" />
+
+      {comments && (
+        <button type="button" className="ap-textbtn ap-status-comments" aria-expanded={comments.open} onClick={comments.onToggle}>
+          {t("rail.comments")} ({comments.count})
+        </button>
+      )}
 
       {/* RIGHT: the agent's relayed-message history. */}
       {latest && (

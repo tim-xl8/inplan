@@ -69,6 +69,7 @@ describe("App panes / tabs / zoom (memory-backed)", () => {
     fireEvent.click(paneBtn(1));
 
     await waitFor(() => expect(screen.queryByText(/No comments\./)).toBeNull());
+    expect(screen.queryByRole("button", { name: /^Comments \(/ })).toBeNull(); // nothing to open
     // No Comments/Source tab buttons in 1-pane mode (only PaneTabs renders them).
     expect(screen.queryByRole("button", { name: "Source" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Comments" })).toBeNull();
@@ -91,6 +92,45 @@ describe("App panes / tabs / zoom (memory-backed)", () => {
     fireEvent.click(screen.getByRole("heading", { name: "Plan" }));
     expect(screen.queryByText("Review this sentence.")).toBeNull();
     expect(document.querySelector(".ap-rail")).toBeNull();
+  });
+
+  it("one pane: the status bar counts the comments, those on the whole document too, and opens and closes them", async () => {
+    mount('# Plan\n\nBody text here.\n\n<!--inplan v1\n[{"id":"cmt-abc123","author":"Agent","date":"2026-01-01T00:00:00Z","anchor":"doc","resolved":false,"text":"On the whole plan."}]\n-->\n');
+    const { App } = await import("../src/App");
+    render(<App />);
+    await screen.findByRole("heading", { name: "Plan" });
+    fireEvent.click(paneBtn(1));
+    const toggle = () => screen.getByRole("button", { name: "Comments (1)" });
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle());
+    expect((await screen.findByText("On the whole plan.")).closest(".ap-rail--overlay")).toBeTruthy();
+    fireEvent.click(toggle()); // the click-outside handler must not reopen it
+    expect(screen.queryByText("On the whole plan.")).toBeNull();
+    fireEvent.click(toggle());
+    fireEvent.click(await screen.findByRole("button", { name: "Close comments" }));
+    expect(document.querySelector(".ap-rail")).toBeNull();
+    // Two panes have the comments beside the document: neither button is there. (An empty document has nothing to
+    // open: the 1-pane test above.)
+    fireEvent.click(paneBtn(2));
+    expect(screen.queryByRole("button", { name: /Comments \(/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Close comments" })).toBeNull();
+  });
+
+  it("one pane: the count is what the list shows; with every comment resolved it is 0 and the list still opens", async () => {
+    const c = (id: string, resolved: boolean) => ({ id, author: "Agent", date: "2026-01-01T00:00:00Z", anchor: "doc", resolved, text: `Text of ${id}.` });
+    const { App } = await import("../src/App");
+    for (const [open, count] of [[true, 1], [false, 0]] as const) {
+      cleanup();
+      mount(`# Plan\n\nBody text here.\n\n<!--inplan v1\n${JSON.stringify([c("cmt-aaa111", true), c("cmt-bbb222", !open)])}\n-->\n`);
+      render(<App />);
+      await screen.findByRole("heading", { name: "Plan" });
+      fireEvent.click(paneBtn(1));
+      fireEvent.click(screen.getByRole("button", { name: `Comments (${count})` }));
+      expect(document.querySelectorAll(".ap-rail--overlay [data-cmt-card]").length).toBe(count);
+      fireEvent.click(screen.getByRole("button", { name: /^Show resolved/ })); // the hidden ones are one click away
+      expect(document.querySelectorAll(".ap-rail--overlay [data-cmt-card]").length).toBe(2);
+      expect(screen.getByRole("button", { name: "Comments (2)" })).toBeTruthy();
+    }
   });
 
   it("the overlaid comments rail can be resized by dragging its left edge, and the width persists", async () => {

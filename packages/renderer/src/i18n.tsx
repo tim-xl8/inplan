@@ -276,6 +276,7 @@ export const EN: Catalog = {
   "agent.copied": "Copied",
   // comment rail
   "rail.comments": "Comments",
+  "rail.close": "Close comments",
   "rail.emptyHint": "No comments. Select text and use “+ {action}”.",
   "rail.prevThread": "Previous Thread",
   "rail.nextThread": "Next Thread",

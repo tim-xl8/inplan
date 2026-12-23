@@ -28,6 +28,9 @@ export const IconUp = (): JSX.Element => (
 export const IconDown = (): JSX.Element => (
   <Glyph><polyline points="6 9 12 15 18 9" /></Glyph>
 );
+export const IconClose = (): JSX.Element => (
+  <Glyph><path d="M18 6 6 18M6 6l12 12" /></Glyph>
+);
 export const IconSettings = (): JSX.Element => (
   <Glyph>
     <circle cx="12" cy="12" r="3" />

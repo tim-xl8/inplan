@@ -48,6 +48,18 @@ function findBlockOpen(markdown: string): number {
   return -1;
 }
 
+const VERSION_TOKEN = /^[^\S\n]*v(\d+)\b/;
+const blockJson = (inner: string): string => inner.replace(VERSION_TOKEN, "").trim();
+function isJson(text: string): boolean {
+  if (text.length === 0) return true; // an empty block has no comments
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function parse(markdown: string): ParsedDocument {
   const openIdx = findBlockOpen(markdown);
   if (openIdx === -1) {
@@ -55,23 +67,24 @@ export function parse(markdown: string): ParsedDocument {
   }
 
   const afterOpen = openIdx + BLOCK_OPEN.length;
-  const closeIdx = markdown.indexOf(BLOCK_CLOSE, afterOpen);
+  let closeIdx = markdown.indexOf(BLOCK_CLOSE, afterOpen);
   if (closeIdx === -1) {
     throw new ParseError("comment data block is not closed with `-->`");
+  }
+  // A document saved before `serialize` escaped it can hold a `-->` inside a comment. JSON strings have no line
+  // breaks, so the block's own close is then the first one that starts a line.
+  if (!isJson(blockJson(markdown.slice(afterOpen, closeIdx)))) {
+    const ownLine = /\n[^\S\n]*-->/g;
+    ownLine.lastIndex = afterOpen;
+    if (ownLine.test(markdown)) closeIdx = ownLine.lastIndex - BLOCK_CLOSE.length;
   }
 
   // The marker may carry a schema version on its first line: `<!--inplan v2`.
   // Strip it (horizontal whitespace only, so we never cross into the JSON line)
   // and default to version 1 for legacy blocks that have no token.
-  let inner = markdown.slice(afterOpen, closeIdx);
-  let version = DOC_FORMAT_VERSION;
-  const versionMatch = /^[^\S\n]*v(\d+)\b/.exec(inner);
-  if (versionMatch) {
-    version = Number(versionMatch[1]);
-    inner = inner.slice(versionMatch[0].length);
-  }
-
-  const jsonText = inner.trim();
+  const inner = markdown.slice(afterOpen, closeIdx);
+  const version = Number(VERSION_TOKEN.exec(inner)?.[1] ?? DOC_FORMAT_VERSION);
+  const jsonText = blockJson(inner);
   let comments: Comment[];
   try {
     const parsed = jsonText.length === 0 ? [] : JSON.parse(jsonText);
@@ -94,7 +107,9 @@ export function parse(markdown: string): ParsedDocument {
  */
 export function serialize(doc: ParsedDocument): string {
   const body = doc.body.replace(/\s+$/, "");
-  const json = JSON.stringify(doc.comments, null, 2);
+  // `-->` (or `--!>`) in a comment would end the HTML comment the block is. It can only be inside a JSON string, where
+  // the escape reads back as the same text.
+  const json = JSON.stringify(doc.comments, null, 2).replace(/--(!?)>/g, "--$1\\u003e");
   const version = doc.version ?? DOC_FORMAT_VERSION;
   const block = `${BLOCK_OPEN} v${version}\n${json}\n${BLOCK_CLOSE}\n`;
   return body.length === 0 ? `\n${block}` : `${body}\n\n${block}`;
