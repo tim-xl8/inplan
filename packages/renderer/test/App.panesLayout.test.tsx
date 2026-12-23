@@ -108,7 +108,8 @@ describe("App panes / tabs / zoom (memory-backed)", () => {
     fireEvent.click(toggle());
     fireEvent.click(await screen.findByRole("button", { name: "Close comments" }));
     expect(document.querySelector(".ap-rail")).toBeNull();
-    // Two panes have the comments beside the document: neither button is there.
+    // Two panes have the comments beside the document: neither button is there. (An empty document has nothing to
+    // open: the 1-pane test above.)
     fireEvent.click(paneBtn(2));
     expect(screen.queryByRole("button", { name: /Comments \(/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Close comments" })).toBeNull();

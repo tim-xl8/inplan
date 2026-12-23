@@ -41,7 +41,7 @@ import { SourceToolbar } from "./SourceToolbar";
 import { StatusBar } from "./StatusBar";
 import { ProfileMenu } from "./ProfileMenu";
 import { AgentIndicator } from "./AgentIndicator";
-import { IconBack, IconForward, IconUp, IconDown, IconZoomOut, IconZoomIn, IconFind, IconComment, IconSave, IconFinishTurn, IconRevealArchive, IconComplete, IconReopen, IconPencil } from "./Icons";
+import { IconBack, IconForward, IconUp, IconDown, IconZoomOut, IconZoomIn, IconFind, IconComment, IconSave, IconFinishTurn, IconClose, IconRevealArchive, IconComplete, IconReopen, IconPencil } from "./Icons";
 import { RelativeTime } from "./RelativeTime";
 import { AuthorChip } from "./Avatar";
 import { QuitDialog } from "./QuitDialog";
@@ -2928,8 +2928,8 @@ export function App(props: EditorProps = {}): JSX.Element {
                   </button>
                 )}
                 {overlayComments && (
-                  <button type="button" className="ap-iconbtn ap-rail-close" title={t("rail.close")} aria-label={t("rail.close")} onClick={() => setCommentOverlay(false)}>
-                    <span aria-hidden="true">×</span>
+                  <button type="button" className="ap-iconbtn" title={t("rail.close")} aria-label={t("rail.close")} onClick={() => setCommentOverlay(false)}>
+                    <IconClose />
                   </button>
                 )}
               </div>

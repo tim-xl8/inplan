@@ -91,7 +91,7 @@ export function StatusBar({
       <span className="ap-spacer" />
 
       {comments && (
-        <button type="button" className="ap-status-comments" aria-expanded={comments.open} onClick={comments.onToggle}>
+        <button type="button" className="ap-textbtn ap-status-comments" aria-expanded={comments.open} onClick={comments.onToggle}>
           {t("rail.comments")} ({comments.count})
         </button>
       )}

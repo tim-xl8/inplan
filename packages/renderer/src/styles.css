@@ -276,7 +276,8 @@ body {
 /* draggable vertical splitter between panes */
 .ap-vsplit { flex: 0 0 6px; cursor: col-resize; background: var(--line); }
 .ap-vsplit:hover, .ap-vsplit:active { background: var(--accent); }
-.ap-vsplit--overlay { position: absolute; inset: 0 auto 0 0; width: 6px; z-index: 1; background: transparent; }
+.ap-vsplit--overlay { position: absolute; inset: 0 auto 0 0; width: 10px; z-index: 2; }
+.ap-vsplit--overlay:not(:hover):not(:active) { background: transparent; }
 .ap-pane:last-child { border-right: 0; }
 .ap-source { flex: 1; overflow: auto; }
 .ap-src-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); background: var(--bg); flex: 0 0 auto; }
@@ -301,7 +302,6 @@ body {
 .ap-rail-tools { display: flex; align-items: center; gap: 6px; }
 .ap-rail-tools .ap-seg button { display: inline-flex; align-items: center; justify-content: center; padding: 4px 8px; }
 .ap-rail-tools .ap-seg button:disabled { opacity: 0.4; cursor: default; }
-.ap-rail-close { width: 26px; height: 26px; font-size: 18px; line-height: 1; }
 .ap-rail-tools svg { width: 16px; height: 16px; display: block; }
 .ap-nav-seg { opacity: 0.9; } /* cross-doc nav is intentionally low-key */
 .ap-composer { padding: 12px; border-bottom: 1px solid var(--line); background: var(--bg); }
@@ -579,8 +579,8 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outlin
 /* LEFT cluster: mode label (muted) then the live status message (darker + heavier). */
 .ap-status-mode { color: var(--muted); }
 .ap-status-sep { color: var(--line-strong); }
-.ap-status-comments { flex: none; padding: 1px 8px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--bg); color: var(--fg); font: inherit; cursor: pointer; }
-.ap-status-comments:hover, .ap-status-comments[aria-expanded="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.ap-status-comments { flex: none; }
+.ap-status-comments[aria-expanded="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .ap-status-msg, .ap-thinking { color: var(--fg); font-weight: 500; }
 /* Relayed agent messages: latest as a clickable chip; popup is a scrollable history. */
 .ap-agentmsg { position: relative; min-width: 0; }
