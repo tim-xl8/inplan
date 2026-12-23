@@ -122,6 +122,32 @@ describe("parse / serialize", () => {
     expect(doc.comments.map((c) => c.id)).toEqual(["cmt-ver002"]);
   });
 
+  // The block is an HTML comment, so a "-->" typed in a comment must not end it.
+  const typed = ["an arrow --> here", "-->", "a\n-->\nb", "---->", "--!> ends one too", 'quoted " ] --> [ "', "a backslash \\--> and \\", "<!--inplan v1\n[]\n-->"];
+  it("keeps a comment that contains --> (in any field), and writes one block end", () => {
+    for (const text of typed) {
+      const doc = { ...sample, comments: [{ ...sample.comments[0]!, text, author: `A --> ${text}` }, { ...sample.comments[0]!, id: "cmt-after1", text: "after it" }] };
+      const md = serialize(doc);
+      expect(md.match(/--!?>/g), text).toHaveLength(1);
+      expect(parse(md).comments, text).toEqual(doc.comments);
+      expect(serialize(parse(md)), text).toBe(md);
+    }
+  });
+
+  it("reads a document saved before --> was escaped, and saves it repaired", () => {
+    for (const text of typed) {
+      const comments = [{ ...sample.comments[0]!, text }];
+      const old = `# T\n\n<!--inplan v1\n${JSON.stringify(comments, null, 2)}\n-->\n`;
+      expect(parse(old), text).toEqual({ body: "# T", comments, version: 1 });
+      expect(parse(old.replace(/\n/g, "\r\n")).comments, text).toEqual(comments);
+      expect(serialize(parse(old)).match(/--!?>/g), text).toHaveLength(1);
+    }
+  });
+
+  it("still ends a block at its own --> when it is on the same line, whatever follows", () => {
+    expect(parse('text\n\n<!--inplan v1 [] --> more\n-->\n')).toEqual({ body: "text", comments: [], version: 1 });
+  });
+
   it("serialize stamps the current version onto the marker", () => {
     expect(serialize({ body: "b", comments: [] })).toContain("<!--inplan v1");
   });
