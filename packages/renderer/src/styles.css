@@ -294,12 +294,14 @@ body {
 /* rail — a soft recessed paper surface so the comment cards read as light, floating
    cards rather than rows. */
 .ap-rail { background: var(--paper); } /* flex column (from .ap-pane); the inner scroller below scrolls, so PaneTabs stays pinned */
-.ap-rail.ap-rail--overlay { position: absolute; inset: 0 0 0 auto; z-index: 21; max-width: 100%; border-left: 1px solid var(--line); box-shadow: -8px 0 24px #0002; }
+/* A strip of the document stays visible beside it, however narrow the window. */
+.ap-rail.ap-rail--overlay { position: absolute; inset: 0 0 0 auto; z-index: 21; max-width: calc(100% - 36px); border-left: 1px solid var(--line); box-shadow: -8px 0 24px #0002; }
 .ap-rail-scroll { flex: 1; min-height: 0; overflow: auto; }
 .ap-rail-head { display: flex; justify-content: space-between; align-items: center; padding: 9px 12px; border-bottom: 1px solid var(--line); background: var(--bg); position: sticky; top: 0; z-index: 1; font-size: 12px; }
 .ap-rail-tools { display: flex; align-items: center; gap: 6px; }
 .ap-rail-tools .ap-seg button { display: inline-flex; align-items: center; justify-content: center; padding: 4px 8px; }
 .ap-rail-tools .ap-seg button:disabled { opacity: 0.4; cursor: default; }
+.ap-rail-close { width: 26px; height: 26px; font-size: 18px; line-height: 1; }
 .ap-rail-tools svg { width: 16px; height: 16px; display: block; }
 .ap-nav-seg { opacity: 0.9; } /* cross-doc nav is intentionally low-key */
 .ap-composer { padding: 12px; border-bottom: 1px solid var(--line); background: var(--bg); }
@@ -577,6 +579,8 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outlin
 /* LEFT cluster: mode label (muted) then the live status message (darker + heavier). */
 .ap-status-mode { color: var(--muted); }
 .ap-status-sep { color: var(--line-strong); }
+.ap-status-comments { flex: none; padding: 1px 8px; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--bg); color: var(--fg); font: inherit; cursor: pointer; }
+.ap-status-comments:hover, .ap-status-comments[aria-expanded="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .ap-status-msg, .ap-thinking { color: var(--fg); font-weight: 500; }
 /* Relayed agent messages: latest as a clickable chip; popup is a scrollable history. */
 .ap-agentmsg { position: relative; min-width: 0; }

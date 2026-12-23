@@ -470,7 +470,7 @@ export function App(props: EditorProps = {}): JSX.Element {
     if (!overlayComments) return;
     const dismiss = (event: MouseEvent) => {
       const target = event.target;
-      if (!(target instanceof Node) || railRef.current?.contains(target) || (target instanceof Element && target.closest(".ap-rendered [data-cmt]"))) return;
+      if (!(target instanceof Node) || railRef.current?.contains(target) || (target instanceof Element && target.closest(".ap-rendered [data-cmt], .ap-status-comments"))) return;
       setCommentOverlay(false);
     };
     document.addEventListener("click", dismiss, true);
@@ -2927,6 +2927,11 @@ export function App(props: EditorProps = {}): JSX.Element {
                     <IconRevealArchive />
                   </button>
                 )}
+                {overlayComments && (
+                  <button type="button" className="ap-iconbtn ap-rail-close" title={t("rail.close")} aria-label={t("rail.close")} onClick={() => setCommentOverlay(false)}>
+                    <span aria-hidden="true">×</span>
+                  </button>
+                )}
               </div>
             </div>
             {visible.map((o, i) => (
@@ -2971,6 +2976,7 @@ export function App(props: EditorProps = {}): JSX.Element {
         messages={agentMessages}
         canTakeBack={agentLocked}
         onTakeBack={takeBackControl}
+        comments={panes === 1 && ordered.length > 0 ? { count: visible.length, open: overlayComments, onToggle: () => setCommentOverlay((v) => !v) } : undefined}
       />
     </div>
   );
