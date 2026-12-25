@@ -42,6 +42,13 @@ describe("an edit as a comment", () => {
     expect(withEdit(empty, { target, before: "a", after: "a" }, "Kim")).toBe(empty);
   });
 
+  it("is another comment for the same place on another page, whose words are not the same", () => {
+    const one = withEdit(empty, { target, before: "Home", after: "Start" }, "Kim");
+    const two = withEdit(one, { target, before: "About", after: "Who we are" }, "Kim");
+    expect(two.comments.map((c) => c.text)).toEqual(["Change “Home” to “Start”", "Change “About” to “Who we are”"]);
+    expect(withEdit(two, { target, before: "Home", after: "Home" }, "Kim").comments).toEqual([two.comments[1]]);
+  });
+
   it("asks to remove what is typed away, and names a picture where there are no words", () => {
     expect(editText("Old", "  ")).toBe("Remove this text: “Old”");
     expect(editText('<img data-picture="0" alt="Logo">', "Us")).toBe("Change “[picture: Logo]” to “Us”\nAs HTML: Us");
@@ -230,6 +237,24 @@ describe("the review window in a host's views", () => {
     expect(said()).toContain("cannot be changed now");
     show("source", { readOnly: true });
     expect(pane()!.placeholder).toContain("cannot be changed now");
+  });
+
+  it("keeps what was just typed in the pane when it is left, for a button or for another view", () => {
+    vi.useFakeTimers();
+    try {
+      open("source", ["edit"]);
+      receive({ op: "edit-open", target, html: "Old words" });
+      fireEvent.change(pane()!, { target: { value: "New" } });
+      fireEvent.blur(pane()!);
+      expect(last("edit-html")).toEqual({ op: "edit-html", html: "New" });
+      fireEvent.change(pane()!, { target: { value: "Newer" } });
+      show("comment");
+      expect(sent.slice(-2)).toEqual([{ op: "edit-html", html: "Newer" }, { op: "edit", on: false }]);
+      act(() => void vi.advanceTimersByTime(1000));
+      expect(sent.filter((m) => m.op === "edit-html")).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("changes nothing of a document the agent has just taken, whatever was on its way", () => {

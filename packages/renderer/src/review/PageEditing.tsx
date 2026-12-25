@@ -41,6 +41,14 @@ export function usePageEditing(o: {
   latest.current = o;
   const area = useRef<HTMLTextAreaElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** What was typed in the pane and is not on the page yet. */
+  const unwritten = useRef<string | null>(null);
+  const forget = (): void => { clearTimeout(timer.current); unwritten.current = null; };
+  const write = (): void => {
+    const html = unwritten.current;
+    forget();
+    if (html !== null) editor?.write(html);
+  };
 
   const editing = o.view === "edit" || o.view === "source";
   const view = editing && !can ? "comment" : o.view;
@@ -50,7 +58,7 @@ export function usePageEditing(o: {
     if (!editor) { setCan(false); return; }
     const off = [
       editor.onCan(setCan),
-      editor.onOpen((next) => { clearTimeout(timer.current); setOpen(next && { html: next.html }); setMissed(false); }),
+      editor.onOpen((next) => { forget(); setOpen(next && { html: next.html }); setMissed(false); }),
       editor.onMiss(() => setMissed(true)),
       editor.onEdited((edited) => {
         if (latest.current.paused === "locked") return; // sent before the page heard that the agent has the document
@@ -61,7 +69,7 @@ export function usePageEditing(o: {
         if (next !== docRef.current) onChange(next);
       }),
     ];
-    return () => { clearTimeout(timer.current); off.forEach((f) => f()); };
+    return () => { forget(); off.forEach((f) => f()); };
   }, [editor]);
 
   const { onViews } = o;
@@ -71,14 +79,16 @@ export function usePageEditing(o: {
   useEffect(() => editor?.show(JSON.parse(editsJson)), [editor, editsJson]);
   const on = editing && can && !o.paused;
   useEffect(() => {
-    if (!on) clearTimeout(timer.current); // nor is what was typed in the pane a moment ago
+    // What was typed in the pane a moment ago still counts, unless the agent has the document by now.
+    if (!on) (latest.current.paused === "locked" ? forget : write)();
     editor?.set(on);
   }, [editor, on]);
 
   const typed = (html: string): void => {
     setOpen({ html });
     clearTimeout(timer.current);
-    timer.current = setTimeout(() => editor?.write(html), WRITE_MS);
+    unwritten.current = html;
+    timer.current = setTimeout(write, WRITE_MS);
   };
   const hint = o.paused ? t(o.paused === "picking" ? "review.editPicking" : "review.editLocked") : null;
   return {
@@ -95,7 +105,7 @@ export function usePageEditing(o: {
       <aside className="ap-review-rail ap-review-source" aria-label={t("review.source")}>
         <label>
           {t("review.source")}
-          <textarea ref={area} spellCheck={false} disabled={!on || !open} value={open?.html ?? ""} placeholder={hint ?? t("review.sourceEmpty")} onChange={(e) => typed(e.target.value)} />
+          <textarea ref={area} spellCheck={false} disabled={!on || !open} value={open?.html ?? ""} placeholder={hint ?? t("review.sourceEmpty")} onChange={(e) => typed(e.target.value)} onBlur={write} />
         </label>
       </aside>
     ) : null,
