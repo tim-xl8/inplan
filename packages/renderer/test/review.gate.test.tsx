@@ -299,10 +299,10 @@ describe("ReviewGate", () => {
       api.viewMode = { get: () => view, subscribe: (cb) => { subs.add(cb); return () => subs.delete(cb); }, offer };
     });
     await waitFor(() => expect(document.querySelector("iframe")).toBeTruthy());
-    expect(document.querySelector(".ap-review-rail")).toBeNull();
+    expect(document.querySelector<HTMLElement>(".ap-review-rail")!.hidden).toBe(true);
     expect(offer).toHaveBeenLastCalledWith(["read", "comment"]); // a page framed as is cannot be typed on
     act(() => { view = "comment"; subs.forEach((cb) => cb()); });
-    expect(document.querySelector(".ap-review-rail")).toBeTruthy();
+    expect(document.querySelector<HTMLElement>(".ap-review-rail")!.hidden).toBe(false);
     cleanup();
     expect(subs.size).toBe(0);
   });

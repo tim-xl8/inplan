@@ -278,13 +278,14 @@ describe("the review window in a host's views", () => {
       finish();
       expect(finished).toHaveBeenCalledTimes(1);
       expect(sent.slice(-2)).toEqual([{ op: "edit-html", html: "New words" }, { op: "edit", on: false }]);
-      expect(button().disabled).toBe(true);
+      expect(button().getAttribute("aria-disabled")).toBe("true");
+      expect(button().disabled).toBe(false); // the keyboard stays on it
       expect(said()).toContain("last change");
       finish(); // pressed again, by someone who saw nothing happen
       receive({ op: "edited", target, before: "Old words", after: "New words" });
       expect(finished).toHaveBeenCalledTimes(1);
       receive({ op: "edit-close" });
-      expect(button().disabled).toBe(false);
+      expect(button().getAttribute("aria-disabled")).not.toBe("true");
       expect(finished.mock.calls.slice(1)).toEqual([[["Change “Old words” to “New words”"]]]);
       expect(last("edit")).toEqual({ op: "edit", on: true }); // as before, for a turn that did not start
       // A page that does not answer does not keep the turn.
@@ -330,6 +331,21 @@ describe("the review window in a host's views", () => {
       expect(doc.comments).toHaveLength(1);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("keeps a comment and a reply half written while the comments are off the screen", async () => {
+    open("comment", ["edit"], withEdit(empty, { target, before: "a", after: "b" }, "Kim"));
+    await act(async () => {});
+    const reply = () => document.querySelector<HTMLInputElement | HTMLTextAreaElement>(".ap-review-card .ap-review-actions :is(input, textarea)")!;
+    fireEvent.change(reply(), { target: { value: "but wh" } });
+    for (const view of ["read", "source"] as const) {
+      show(view);
+      expect(rail()).toBeNull();
+      expect(reply().value).toBe("but wh"); // where a host looks for unfinished text
+      show("comment");
+      expect(rail()).toBeTruthy();
+      expect(reply().value).toBe("but wh");
     }
   });
 

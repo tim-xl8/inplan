@@ -214,7 +214,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
         </>}
         <span className="ap-review-spacer" />
         {onFinishTurn && !readOnly && (
-          <button className="ap-textbtn" type="button" onClick={finish} disabled={closing} aria-busy={closing}>
+          <button className="ap-textbtn" type="button" onClick={finish} aria-disabled={closing} aria-busy={closing}>
             {tr("review.finishTurn")}
           </button>
         )}
@@ -259,7 +259,9 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
             </div>
           )}
         </div>
-        {source ?? (!reading && <aside className="ap-review-rail" aria-label={tr("review.rail")} ref={railRef} tabIndex={-1}>
+        {source}
+        {/* Out of sight, not gone: a comment or a reply half written is still there, and a host that closes the window sees it. */}
+        <aside hidden={!commenting} className="ap-review-rail" aria-label={tr("review.rail")} ref={railRef} tabIndex={-1}>
           {draft && (
             <div className="ap-review-card ap-review-draft">
               <div className="ap-review-target" title={fullLabel(draft.target)}>{tr("review.newCommentOn", { target: label(draft.target) })}</div>
@@ -318,7 +320,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
               }}
             />
           ))}
-        </aside>)}
+        </aside>
       </div>
     </div>
   );
