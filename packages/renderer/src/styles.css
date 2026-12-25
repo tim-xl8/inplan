@@ -262,6 +262,12 @@ body {
    hand-wrapped now shows those line breaks in the preview, matching the source pane. */
 .ap-rendered p { white-space: pre-wrap; }
 .ap-rendered img { max-width: 100%; height: auto; } /* a pasted/picked image is embedded at its native pixel size otherwise */
+/* The page typed on: the block under the pointer, and the one that is open. */
+.ap-rendered--edit { cursor: default; }
+.ap-rendered--edit [tabindex] { cursor: text; border-radius: 4px; }
+.ap-rendered--edit [tabindex]:hover:not([contenteditable]) { outline: 1px dashed var(--muted); outline-offset: 3px; }
+.ap-rendered--edit [tabindex]:focus-visible, .ap-rendered--edit [contenteditable] { outline: 2px solid var(--accent); outline-offset: 3px; }
+.ap-rendered--edit [contenteditable]:empty { display: inline-block; min-width: 2em; min-height: 1.2em; }
 .ap-rendered:focus { outline: none; } /* tabIndex={-1}: click-focusable (to receive a native paste event) but not Tab-reachable, so there's no keyboard focus ring to suppress here */
 .ap-rendered h1, .ap-rendered h2, .ap-rendered h3 { font-family: var(--serif); font-weight: 500; letter-spacing: -0.01em; line-height: 1.15; }
 .ap-rendered .ap-anchor { background: var(--anchor); border-bottom: 2px solid var(--amber); color: inherit; text-decoration: none; cursor: pointer; border-radius: 2px; }
@@ -279,12 +285,24 @@ body {
 .ap-vsplit--overlay { position: absolute; inset: 0 auto 0 0; width: 10px; z-index: 2; }
 .ap-vsplit--overlay:not(:hover):not(:active) { background: transparent; }
 .ap-pane:last-child { border-right: 0; }
+/* A host's own view control (Api.viewMode) in a narrow panel: the page above, its comments or source below. */
+@media (max-width: 760px) {
+  .ap-app[data-view] .ap-main { flex-direction: column; }
+  .ap-app[data-view] .ap-main > .ap-preview { flex: 1 1 58%; min-height: 0; padding: 18px 16px; border-right: 0; }
+  .ap-app[data-view] .ap-main > .ap-pane { flex: 1 1 42%; width: auto !important; border-top: 1px solid var(--line); border-right: 0; }
+  .ap-app[data-view] .ap-main > .ap-vsplit { display: none; }
+}
 .ap-source { flex: 1; overflow: auto; }
 .ap-src-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); background: var(--bg); flex: 0 0 auto; }
 .ap-src-toolbar .ap-seg button {
   display: inline-flex; align-items: center; justify-content: center;
   min-width: 28px; height: 26px; padding: 0 8px; font-size: 13px; font-weight: 500;
 }
+.ap-edit-toolbar { gap: 10px; min-height: 40px; box-sizing: border-box; font-size: 13px; }
+.ap-edit-link { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 240px; }
+.ap-edit-link input { flex: 1 1 140px; min-width: 0; font: inherit; }
+.ap-edit-link input[aria-invalid="true"] { border-color: var(--danger); }
+.ap-edit-wrong { flex: 1 0 100%; color: var(--danger); }
 .ap-src-toolbar svg { width: 15px; height: 15px; display: block; }
 
 .ap-tabs { display: flex; border-bottom: 1px solid var(--line); background: var(--bg); }
