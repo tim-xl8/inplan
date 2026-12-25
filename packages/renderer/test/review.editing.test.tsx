@@ -128,7 +128,8 @@ describe("the review window in a host's views", () => {
   const views = vi.fn();
   const pins = vi.fn();
   const picking = vi.fn();
-  beforeEach(() => { sent = []; views.mockClear(); pins.mockClear(); });
+  const finished = vi.fn();
+  beforeEach(() => { sent = []; views.mockClear(); pins.mockClear(); finished.mockClear(); });
 
   function open(view: ViewMode | null, can: string[] | undefined, start = empty) {
     const typing = createPageEditor((m) => sent.push(m));
@@ -139,7 +140,7 @@ describe("the review window in a host's views", () => {
     function Host(p: { view: ViewMode | null; readOnly?: boolean }) {
       const [value, setValue] = useState(start);
       doc = value;
-      return <ReviewView doc={value} author="Kim" pageUrl="about:blank" createAdapter={createAdapter} onChange={setValue} onFinishTurn={() => {}} view={p.view} onViews={views} readOnly={p.readOnly === true} />;
+      return <ReviewView doc={value} author="Kim" pageUrl="about:blank" createAdapter={createAdapter} onChange={setValue} onFinishTurn={() => finished(value.comments.map((c) => c.text))} view={p.view} onViews={views} readOnly={p.readOnly === true} />;
     }
     const r = render(<Host view={view} />);
     show = (next, more = {}) => r.rerender(<Host view={next} {...more} />);
@@ -258,6 +259,34 @@ describe("the review window in a host's views", () => {
       act(() => void vi.advanceTimersByTime(400)); // written by the pause
       fireEvent.blur(pane()!);
       expect(sent.filter((m) => m.op === "edit-html").map((m) => m.html)).toEqual(["New", "Newer", "Paused"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("hands the turn over with what was typed last, once the page has told it", () => {
+    vi.useFakeTimers();
+    try {
+      open("source", ["edit"]);
+      const finish = () => fireEvent.click(screen.getByRole("button", { name: /finish/i }));
+      finish(); // nothing is being typed
+      expect(finished.mock.calls).toEqual([[[]]]);
+      receive({ op: "edit-open", target, html: "Old words" });
+      fireEvent.change(pane()!, { target: { value: "New words" } });
+      finish();
+      expect(finished).toHaveBeenCalledTimes(1);
+      expect(sent.slice(-2)).toEqual([{ op: "edit-html", html: "New words" }, { op: "edit", on: false }]);
+      receive({ op: "edited", target, before: "Old words", after: "New words" });
+      expect(finished).toHaveBeenCalledTimes(1);
+      receive({ op: "edit-close" });
+      expect(finished.mock.calls.slice(1)).toEqual([[["Change “Old words” to “New words”"]]]);
+      expect(last("edit")).toEqual({ op: "edit", on: true }); // as before, for a turn that did not start
+      // A page that does not answer does not keep the turn.
+      receive({ op: "edit-open", target, html: "New words" });
+      finish();
+      expect(finished).toHaveBeenCalledTimes(2);
+      act(() => void vi.advanceTimersByTime(1000));
+      expect(finished).toHaveBeenCalledTimes(3);
     } finally {
       vi.useRealTimers();
     }

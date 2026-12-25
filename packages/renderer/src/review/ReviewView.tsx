@@ -167,7 +167,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
     (head ?? railRef.current)?.focus();
   }, [doc]);
 
-  const { view, toolbar, source } = usePageEditing({ adapter, view: props.view ?? null, paused: readOnly ? "locked" : mode ? "picking" : null, doc, docRef, author, onChange, onViews: props.onViews });
+  const { view, toolbar, source, finish } = usePageEditing({ adapter, view: props.view ?? null, paused: readOnly ? "locked" : mode ? "picking" : null, doc, docRef, author, onChange, onFinishTurn, onViews: props.onViews });
   const reading = view === "read";
   // The comments are not on screen while reading, nor beside the source: no picking, and nothing that acts on their list.
   const commenting = !reading && source === null;
@@ -212,7 +212,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
         </>}
         <span className="ap-review-spacer" />
         {onFinishTurn && !readOnly && (
-          <button className="ap-textbtn" type="button" onClick={onFinishTurn}>
+          <button className="ap-textbtn" type="button" onClick={finish}>
             {tr("review.finishTurn")}
           </button>
         )}

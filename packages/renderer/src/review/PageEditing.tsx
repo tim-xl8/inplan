@@ -12,12 +12,16 @@ import type { PageAdapter } from "./adapter";
 import { pageEdits, withEdit } from "./pageEditor";
 
 const WRITE_MS = 300;
+/** How long the page may take to say what was typed last, before the turn goes without it. */
+const CLOSE_MS = 1000;
 
 export interface PageEditing {
   /** The view to show: the host's, but for one this page cannot have. Null: the host has no control of its own. */
   view: ViewMode | null;
   toolbar: JSX.Element | null;
   source: JSX.Element | null;
+  /** Hand the turn over with everything typed so far, also what the page has not told yet. */
+  finish: () => void;
 }
 
 export function usePageEditing(o: {
@@ -29,6 +33,7 @@ export function usePageEditing(o: {
   docRef: RefObject<ParsedDocument>;
   author: string;
   onChange(doc: ParsedDocument): void;
+  onFinishTurn?: (() => void) | undefined;
   /** Which views this page can have, for the host's control. */
   onViews?: ((views: ViewMode[]) => void) | undefined;
 }): PageEditing {
@@ -39,6 +44,8 @@ export function usePageEditing(o: {
   const [missed, setMissed] = useState(false);
   const latest = useRef(o);
   latest.current = o;
+  /** Finish turn was pressed: "closing" until the page has closed the part typed on, then "closed". */
+  const [finishing, setFinishing] = useState<"closing" | "closed" | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   /** What was typed in the pane and is not on the page yet. */
@@ -58,7 +65,7 @@ export function usePageEditing(o: {
     if (!editor) { setCan(false); return; }
     const off = [
       editor.onCan(setCan),
-      editor.onOpen((next) => { forget(); setOpen(next && { html: next.html }); setMissed(false); }),
+      editor.onOpen((next) => { if (!next) setFinishing((f) => f && "closed"); forget(); setOpen(next && { html: next.html }); setMissed(false); }),
       editor.onMiss(() => setMissed(true)),
       editor.onEdited((edited) => {
         if (latest.current.paused === "locked") return; // sent before the page heard that the agent has the document
@@ -77,12 +84,20 @@ export function usePageEditing(o: {
   // Reading is the page as it is.
   const editsJson = JSON.stringify(o.view === "read" ? [] : pageEdits(o.doc));
   useEffect(() => editor?.show(JSON.parse(editsJson)), [editor, editsJson]);
-  const on = editing && can && !o.paused;
+  const on = editing && can && !o.paused && !finishing;
   useEffect(() => {
     // What was typed in the pane a moment ago still counts, unless the agent has the document by now.
     if (!on) (latest.current.paused === "locked" ? forget : write)();
     editor?.set(on);
   }, [editor, on]);
+
+  // Handed over once the last edit is in the document: this runs after the render that has it.
+  useEffect(() => {
+    if (finishing === "closed") { setFinishing(null); latest.current.onFinishTurn?.(); }
+    if (finishing !== "closing") return;
+    const late = setTimeout(() => setFinishing("closed"), CLOSE_MS);
+    return () => clearTimeout(late);
+  }, [finishing]);
 
   const typed = (html: string): void => {
     setOpen({ html });
@@ -93,6 +108,7 @@ export function usePageEditing(o: {
   const hint = o.paused ? t(o.paused === "picking" ? "review.editPicking" : "review.editLocked") : null;
   return {
     view,
+    finish: () => (open && on ? setFinishing("closing") : o.onFinishTurn?.()),
     toolbar: editing && can ? (
       <RenderedToolbar
         // The page does not say what is selected: Remove link is there when the part has a link.
