@@ -252,6 +252,12 @@ describe("the review window in a host's views", () => {
       expect(sent.slice(-2)).toEqual([{ op: "edit-html", html: "Newer" }, { op: "edit", on: false }]);
       act(() => void vi.advanceTimersByTime(1000));
       expect(sent.filter((m) => m.op === "edit-html")).toHaveLength(2);
+      show("source");
+      receive({ op: "edit-open", target, html: "Old words" });
+      fireEvent.change(pane()!, { target: { value: "Paused" } });
+      act(() => void vi.advanceTimersByTime(400)); // written by the pause
+      fireEvent.blur(pane()!);
+      expect(sent.filter((m) => m.op === "edit-html").map((m) => m.html)).toEqual(["New", "Newer", "Paused"]);
     } finally {
       vi.useRealTimers();
     }
