@@ -312,6 +312,33 @@ describe("the review window in a host's views", () => {
     expect(finished.mock.calls).toEqual([[["Change “Old words” to “New words”"]]]);
   });
 
+  it("waits once for a page that does not answer, and hands over a turn that was finished even if the window goes", () => {
+    vi.useFakeTimers();
+    try {
+      const finish = () => fireEvent.click(screen.getByRole("button", { name: /finish/i }));
+      open("edit", ["edit"]);
+      receive({ op: "edit-open", target, html: "Old words" });
+      show("comment");
+      finish();
+      act(() => void vi.advanceTimersByTime(1000));
+      expect(finished).toHaveBeenCalledTimes(1);
+      finish(); // the part counts as closed by now
+      expect(finished).toHaveBeenCalledTimes(2);
+      show("edit");
+      expect((screen.getByRole("button", { name: "Bold" }) as HTMLButtonElement).disabled).toBe(true);
+      // Pressing Finish turn is the member's decision: closing the window right after does not take it back.
+      receive({ op: "edit-open", target, html: "Old words" });
+      finish();
+      expect(finished).toHaveBeenCalledTimes(2);
+      cleanup();
+      expect(finished).toHaveBeenCalledTimes(3);
+      act(() => void vi.advanceTimersByTime(1000));
+      expect(finished).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not leave a host waiting when the window goes first", async () => {
     open("edit", ["edit"]);
     receive({ op: "edit-open", target, html: "Old words" });
