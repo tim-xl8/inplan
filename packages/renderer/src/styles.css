@@ -263,9 +263,10 @@ body {
 .ap-rendered p { white-space: pre-wrap; }
 .ap-rendered img { max-width: 100%; height: auto; } /* a pasted/picked image is embedded at its native pixel size otherwise */
 /* The page typed on: the block under the pointer, and the one that is open. */
-.ap-rendered--edit :is(p, h1, h2, h3, h4, h5, h6, td, th)[data-line], .ap-rendered--edit :is([data-md="item"], td, th) { cursor: text; border-radius: 3px; }
-.ap-rendered--edit :is(p, h1, h2, h3, h4, h5, h6, [data-md="item"], td, th):hover { outline: 1px dashed var(--line); outline-offset: 3px; }
-.ap-rendered.ap-rendered--edit [contenteditable][contenteditable] { outline: 2px solid var(--accent); outline-offset: 3px; }
+.ap-rendered--edit { cursor: default; }
+.ap-rendered--edit [tabindex] { cursor: text; border-radius: 4px; }
+.ap-rendered--edit [tabindex]:hover:not([contenteditable]) { outline: 1px dashed var(--muted); outline-offset: 3px; }
+.ap-rendered--edit [tabindex]:focus-visible, .ap-rendered--edit [contenteditable] { outline: 2px solid var(--accent); outline-offset: 3px; }
 .ap-rendered--edit [contenteditable]:empty { display: inline-block; min-width: 2em; min-height: 1.2em; }
 .ap-rendered:focus { outline: none; } /* tabIndex={-1}: click-focusable (to receive a native paste event) but not Tab-reachable, so there's no keyboard focus ring to suppress here */
 .ap-rendered h1, .ap-rendered h2, .ap-rendered h3 { font-family: var(--serif); font-weight: 500; letter-spacing: -0.01em; line-height: 1.15; }
@@ -301,6 +302,7 @@ body {
 .ap-edit-link { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 240px; }
 .ap-edit-link input { flex: 1 1 140px; min-width: 0; font: inherit; }
 .ap-edit-link input[aria-invalid="true"] { border-color: var(--danger); }
+.ap-edit-wrong { flex: 1 0 100%; color: var(--danger); }
 .ap-src-toolbar svg { width: 15px; height: 15px; display: block; }
 
 .ap-tabs { display: flex; border-bottom: 1px solid var(--line); background: var(--bg); }

@@ -6,13 +6,17 @@
 // and everything else follow each edit. The page is drawn anew once the block closes: at a click on another one, at
 // Escape, or when the text changes from elsewhere. Focus may leave it meanwhile, to a comment or a button.
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type JSX, type MouseEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type JSX, type MouseEvent } from "react";
 import { flushSync } from "react-dom";
 import { useT } from "./i18n";
 import { IconBold, IconItalic, IconLink } from "./Icons";
 import { canEdit, inlineMarkdown, locateBlock, replaceBlock, type BlockRef, type BlockSpan } from "./renderedEdit";
 
-export type EditCommand = { name: "bold" | "italic" | "unlink" } | { name: "link"; href: string };
+/** "focus": back to the open block, with what was selected in it. */
+export type EditCommand = { name: "bold" | "italic" | "unlink" | "focus" } | { name: "link"; href: string };
+
+/** link: what is selected in the open block is in a link. */
+export interface OpenBlock { link: boolean }
 
 export interface RenderedMarkdownProps {
   html: string;
@@ -25,8 +29,8 @@ export interface RenderedMarkdownProps {
   onRefused?: () => void;
   /** The source line of the block just opened. */
   onLine?: (line: number) => void;
-  /** Whether a block is open, for the buttons that act on it. */
-  onOpen?: (open: boolean) => void;
+  /** The block that is open, for the buttons that act on it: null when none is. */
+  onOpen?: (block: OpenBlock | null) => void;
   /** Buttons outside the document: bold, italic, link. */
   onCommand?: (run: (command: EditCommand) => void) => () => void;
   onClick?: (e: MouseEvent<HTMLDivElement>) => void;
@@ -38,7 +42,7 @@ const UNIT = "p[data-line], h1[data-line], h2[data-line], h3[data-line], h4[data
 const SETTLE_MS = 150;
 
 /** `was`: the text before the last edit, which the page may still be drawn from. `range`: what is selected in it, which a field that takes the focus takes away. */
-type Session = { el: HTMLElement; ref: BlockRef; span: BlockSpan; body: string; was: string; edited: boolean; range: Range | null };
+type Session = { el: HTMLElement; ref: BlockRef; span: BlockSpan; body: string; was: string; edited: boolean; range: Range | null; link?: boolean };
 
 function refOf(el: HTMLElement): BlockRef | null {
   if (el.matches("td, th")) {
@@ -95,7 +99,9 @@ function selectOffsets(root: HTMLElement, [from, to]: [number, number]): void {
 /** What a typed address links to, or null when it is none a document should carry. */
 export function linkTarget(typed: string): string | null {
   const s = typed.trim();
-  if (!s) return null;
+  // eslint-disable-next-line no-control-regex -- a browser drops these from an address before it reads the scheme
+  if (!s || /[\x00-\x1f]/.test(s)) return null;
+  if (/^localhost([:/?#]|$)/i.test(s)) return `http://${s}`;
   if (/^(https?:|mailto:|tel:)/i.test(s) || /^[#/.]/.test(s)) return s;
   if (/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(s)) return null;
   if (/^[^\s@/]+@[^\s@/]+\.[a-z]{2,}$/i.test(s)) return `mailto:${s}`;
@@ -109,6 +115,9 @@ export function RenderedMarkdown(props: RenderedMarkdownProps): JSX.Element {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latest = useRef(props);
   latest.current = props;
+  // By keyboard: one block at a time takes Tab, the arrows go to the next, Enter opens it. `stop` is its number.
+  const stop = useRef(0);
+  const refocus = useRef(false);
   // Counts what must be drawn anew although its HTML may be the same: the page as it was typed on is not React's.
   const [drawn, redraw] = useState(0);
 
@@ -138,7 +147,7 @@ export function RenderedMarkdown(props: RenderedMarkdownProps): JSX.Element {
     if (!session.current) return;
     session.current = null;
     redraw((n) => n + 1);
-    latest.current.onOpen?.(false);
+    latest.current.onOpen?.(null);
   }, []);
 
   const close = useCallback(() => {
@@ -151,12 +160,24 @@ export function RenderedMarkdown(props: RenderedMarkdownProps): JSX.Element {
     if (session.current && overtaken) drop();
     else if (session.current && !editable) close(); // with what was typed since the last pause
   });
+  /** Says which block is open, when that or its selection's link changed. */
+  const tellOpen = useCallback((): void => {
+    const s = session.current;
+    if (!s) return;
+    const at = s.range?.commonAncestorContainer ?? null;
+    const link = !!(at instanceof Element ? at : at?.parentElement)?.closest("a");
+    if (s.link === link) return;
+    s.link = link;
+    latest.current.onOpen?.({ link });
+  }, []);
   useEffect(() => {
     const doc = root.current!.ownerDocument;
     const selected = (): void => {
       const s = session.current;
       const selection = doc.getSelection();
-      if (s && selection && selection.rangeCount > 0 && s.el.contains(selection.anchorNode) && s.el.contains(selection.focusNode)) s.range = selection.getRangeAt(0).cloneRange();
+      if (!s || !selection || !selection.rangeCount || !s.el.contains(selection.anchorNode) || !s.el.contains(selection.focusNode)) return;
+      s.range = selection.getRangeAt(0).cloneRange();
+      tellOpen();
     };
     doc.addEventListener("selectionchange", selected);
     return () => {
@@ -176,12 +197,28 @@ export function RenderedMarkdown(props: RenderedMarkdownProps): JSX.Element {
       selection?.removeAllRanges();
       selection?.addRange(range);
     }
+    if (command.name === "focus") return;
     doc.execCommand("styleWithCSS", false, "false");
     if (command.name === "link") doc.execCommand("createLink", false, command.href);
     else doc.execCommand(command.name);
     send();
   }, [send]);
   useEffect(() => (editable ? onCommand?.(run) : undefined), [editable, onCommand, run]);
+
+  const units = (): HTMLElement[] => [...(root.current?.querySelectorAll<HTMLElement>(UNIT) ?? [])];
+  useLayoutEffect(() => {
+    if (!editable || session.current) return;
+    const all = units();
+    stop.current = Math.max(0, Math.min(stop.current, all.length - 1));
+    all.forEach((el, n) => el.setAttribute("tabindex", n === stop.current ? "0" : "-1"));
+    if (refocus.current) all[stop.current]?.focus({ preventScroll: true });
+    refocus.current = false;
+  });
+  /** Close the open block and leave the keyboard on it. */
+  const finish = (): void => {
+    refocus.current = true;
+    close();
+  };
 
   const open = (el: HTMLElement, x: number, y: number): void => {
     const ref = refOf(el);
@@ -197,13 +234,20 @@ export function RenderedMarkdown(props: RenderedMarkdownProps): JSX.Element {
     // Words selected with the click that opened it stay selected; else the caret goes where the click was.
     const selection = el.ownerDocument.getSelection();
     const kept = selection && selection.rangeCount > 0 && !selection.isCollapsed && el.contains(selection.anchorNode) && el.contains(selection.focusNode);
-    const at = kept ? null : caretAt(el.ownerDocument, x, y);
-    if (selection && at && el.contains(at.startContainer)) {
+    if (selection && !kept) {
+      let at = caretAt(el.ownerDocument, x, y);
+      if (!at || !el.contains(at.startContainer)) {
+        // Opened by keyboard, or beside its words: at their end.
+        at = el.ownerDocument.createRange();
+        at.selectNodeContents(el);
+        at.collapse(false);
+      }
       selection.removeAllRanges();
       selection.addRange(at);
     }
+    stop.current = units().indexOf(el);
     latest.current.onLine?.(ref.line);
-    latest.current.onOpen?.(true);
+    tellOpen();
   };
 
   const onClick = (e: MouseEvent<HTMLDivElement>): void => {
@@ -248,15 +292,31 @@ export function RenderedMarkdown(props: RenderedMarkdownProps): JSX.Element {
         if (e.target === session.current?.el) send();
       }}
       onKeyDown={(e) => {
-        if (!session.current) return;
+        if (!editable) return;
+        if (!session.current) {
+          const at = units().indexOf(e.target as HTMLElement);
+          if (at < 0) return;
+          const to = e.key === "ArrowDown" ? at + 1 : e.key === "ArrowUp" ? at - 1 : -1;
+          const next = units()[to];
+          if (e.key === "Enter") {
+            e.preventDefault();
+            open(e.target as HTMLElement, -1, -1);
+          } else if (next) {
+            e.preventDefault();
+            stop.current = to;
+            units().forEach((el, n) => el.setAttribute("tabindex", n === to ? "0" : "-1"));
+            next.focus();
+          }
+          return;
+        }
         if (e.key === "Escape") {
           e.stopPropagation();
-          close();
+          finish();
         } else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
           // A new line of the same block. A heading and a cell have one line only.
           e.preventDefault();
           if (session.current.ref.kind === "text") session.current.el.ownerDocument.execCommand("insertLineBreak");
-          else close();
+          else finish();
         }
       }}
       onPaste={(e) => {
@@ -269,11 +329,16 @@ export function RenderedMarkdown(props: RenderedMarkdownProps): JSX.Element {
   );
 }
 
-/** The buttons that act on the open block. */
-export function RenderedToolbar({ open, run }: { open: boolean; run: (command: EditCommand) => void }): JSX.Element {
+const MOD = typeof navigator !== "undefined" && /mac|iphone|ipad/i.test(navigator.platform ?? "") ? "⌘" : "Ctrl+";
+
+/** The buttons that act on the open block, and a line that says what can be done. `refused`: the last click was on
+ *  something that is edited in the source only. */
+export function RenderedToolbar({ block, refused = false, run }: { block: OpenBlock | null; refused?: boolean; run: (command: EditCommand) => void }): JSX.Element {
   const t = useT();
   const [address, setAddress] = useState<string | null>(null);
   const [wrong, setWrong] = useState(false);
+  const ids = useId();
+  const open = block !== null;
   useEffect(() => {
     if (!open) setAddress(null);
   }, [open]);
@@ -287,17 +352,32 @@ export function RenderedToolbar({ open, run }: { open: boolean; run: (command: E
     // The words selected on the page stay selected when a button is pressed.
     <div className="ap-src-toolbar ap-edit-toolbar" role="toolbar" aria-label={t("edit.tools")} onMouseDown={(e) => (e.target as HTMLElement).closest("button") && e.preventDefault()}>
       <div className="ap-seg">
-        <button type="button" disabled={!open} title={t("source.bold")} aria-label={t("source.bold")} onClick={() => run({ name: "bold" })}><IconBold /></button>
-        <button type="button" disabled={!open} title={t("source.italic")} aria-label={t("source.italic")} onClick={() => run({ name: "italic" })}><IconItalic /></button>
-        <button type="button" disabled={!open} title={t("source.link")} aria-label={t("source.link")} aria-expanded={address !== null} onClick={() => { setWrong(false); setAddress((a) => (a === null ? "" : null)); }}><IconLink /></button>
+        <button type="button" disabled={!open} title={`${t("source.bold")} (${MOD}B)`} aria-label={t("source.bold")} onClick={() => run({ name: "bold" })}><IconBold /></button>
+        <button type="button" disabled={!open} title={`${t("source.italic")} (${MOD}I)`} aria-label={t("source.italic")} onClick={() => run({ name: "italic" })}><IconItalic /></button>
+        <button type="button" disabled={!open} title={t("source.link")} aria-label={t("source.link")} aria-expanded={address !== null} aria-controls={`${ids}-link`} onClick={() => { setWrong(false); setAddress((a) => (a === null ? "" : null)); }}><IconLink /></button>
       </div>
       {address === null ? (
-        !open && <span className="ap-muted">{t("edit.hint")}</span>
+        <span className="ap-muted" role="status">{t(refused ? "msg.editInSource" : open ? "edit.hintOpen" : "edit.hint")}</span>
       ) : (
-        <form className="ap-edit-link" onSubmit={(e) => { e.preventDefault(); link(); }}>
-          <input autoFocus aria-label={t("edit.linkTo")} aria-invalid={wrong} placeholder={t("edit.linkTo")} value={address} onChange={(e) => { setWrong(false); setAddress(e.target.value); }} onKeyDown={(e) => e.key === "Escape" && setAddress(null)} />
+        <form id={`${ids}-link`} className="ap-edit-link" onSubmit={(e) => { e.preventDefault(); link(); }}>
+          <input
+            autoFocus
+            aria-label={t("edit.linkTo")}
+            aria-invalid={wrong}
+            aria-describedby={wrong ? `${ids}-wrong` : undefined}
+            placeholder={t("edit.linkTo")}
+            value={address}
+            onChange={(e) => { setWrong(false); setAddress(e.target.value); }}
+            onKeyDown={(e) => {
+              if (e.key !== "Escape") return;
+              e.stopPropagation(); // closes this only
+              setAddress(null);
+              run({ name: "focus" });
+            }}
+          />
           <button type="submit">{t("edit.linkAdd")}</button>
-          <button type="button" onClick={() => { run({ name: "unlink" }); setAddress(null); }}>{t("edit.linkRemove")}</button>
+          <button type="button" disabled={!block?.link} onClick={() => { run({ name: "unlink" }); setAddress(null); }}>{t("edit.linkRemove")}</button>
+          {wrong && <span id={`${ids}-wrong`} className="ap-edit-wrong" role="alert">{t("edit.linkWrong")}</span>}
         </form>
       )}
     </div>

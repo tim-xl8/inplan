@@ -42,6 +42,10 @@ describe("a rendered block, back to its Markdown", () => {
     expect(edit("1. ten\n   - deep\n", "ten", "ten<br>x")).toBe("1. ten\\\n   x\n   - deep\n");
     expect(edit("## Head ##\n", "Head", "Tail")).toBe("## Tail ##\n");
     expect(edit("- - a\n", "a", "b")).toBe("- - b\n");
+    expect(edit("###### Six #\n", "Six", "6")).toBe("###### 6 #\n");
+    expect(edit("1. one\ntwo\n", "one\ntwo", "one\nthree")).toBe("1. one\nthree\n"); // a line that belongs to the item though it is not indented
+    expect(edit("> 1. a\n>\n>    b\n>    c\n", "b\nc", "b<br>x\nc")).toBe("> 1. a\n>\n>    b\\\n>    x\n>    c\n");
+    expect(edit("|a|\n|-|\n|x \\| y|\n", "x | y", "x | 日本語 👍")).toBe("|a|\n|-|\n|x \\| 日本語 👍|\n");
   });
 
   it("writes the marks a reader made, and keeps the ones the author used", () => {
@@ -95,10 +99,11 @@ describe("a rendered block, back to its Markdown", () => {
   });
 
   it("changes only the edited block of any document, and shows it as it was left", () => {
+    // The same documents every time. The counts at the end only say that the generator still makes blocks to edit.
     let seed = 7;
     const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
     const pick = <T,>(a: readonly T[]): T => a[rnd(a.length)]!;
-    const word = () => pick(["alpha", "**bold**", "_em_", "`co|de`", "[l](https://x.test)", "[c](#cmt-aa)", "2 * 3", "a_b", "~~no~~", "x < y", "&amp;", "https://a.test/b_c", "\\*esc\\*", "#tag", "1.", "-"]);
+    const word = () => pick(["alpha", "**bold**", "_em_", "`co|de`", "[l](https://x.test)", "[c](#cmt-aa)", "2 * 3", "a_b", "~~no~~", "x < y", "&amp;", "日本語", "👍", "https://a.test/b_c", "\\*esc\\*", "#tag", "1.", "-"]);
     const line = () => Array.from({ length: 1 + rnd(5) }, word).join(" ");
     const typed = ["plain", " tail", "*x*", "# h", "- li", "<br>next", "<b>b</b>", "&lt;i&gt;", "[z]", "|", "`", "_", "&amp;lt;", "a<br>===", "\\"];
     const blocks = [() => line(), () => `${line()}\n${line()}`, () => `## ${line()}`, () => `- ${line()}\n  - ${line()}\n- ${line()}`, () => `> ${line()}\n> ${line()}`, () => `| ${line().replace(/\|/g, "\\|")} | b |\n|--|--|\n| c | ${line().replace(/\|/g, "\\|")} |`, () => `1. ${line()}\n\n   ${line()}`, () => "```\ncode *x*\n```"];

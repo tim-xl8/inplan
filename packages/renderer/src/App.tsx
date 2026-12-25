@@ -28,7 +28,7 @@ import { anchorIdsIn, remapComments, rewriteAnchors, threadsFor, type ClipboardP
 import { moveDocTitle, slugifyFilename } from "./newDoc";
 import { NewDocModal } from "./NewDocModal";
 import { renderMarkdown } from "./markdown";
-import { RenderedMarkdown, RenderedToolbar, type EditCommand } from "./RenderedMarkdown";
+import { RenderedMarkdown, RenderedToolbar, type EditCommand, type OpenBlock } from "./RenderedMarkdown";
 import { isInternalDocLink, resolveDocPath } from "./links";
 import { ComposerPopover } from "./ComposerPopover";
 import { useMentionAutocomplete, resetMentionRoster } from "./mentionAutocomplete";
@@ -360,7 +360,8 @@ export function App(props: EditorProps = {}): JSX.Element {
     setView(viewer.get());
     return viewer.subscribe(() => setView(viewer.get()));
   }, [viewer]);
-  const [blockOpen, setBlockOpen] = useState(false);
+  const [openBlock, setOpenBlock] = useState<OpenBlock | null>(null);
+  const [editRefused, setEditRefused] = useState(false);
   const runOnBlock = useRef<((command: EditCommand) => void) | null>(null);
   const onBlockCommand = useCallback((run: (command: EditCommand) => void) => {
     runOnBlock.current = run;
@@ -2783,7 +2784,7 @@ export function App(props: EditorProps = {}): JSX.Element {
         />
       )}
 
-      {(view === "edit" || view === "source") && <RenderedToolbar open={blockOpen && pageEditable} run={(command) => runOnBlock.current?.(command)} />}
+      {(view === "edit" || view === "source") && <RenderedToolbar block={pageEditable ? openBlock : null} refused={editRefused} run={(command) => runOnBlock.current?.(command)} />}
       <div className="ap-main" style={{ zoom }}>
         {/* Host-injected side panels (e.g. the cloud TOC + version History): folded by default — a
             stack of small "bump" handles on the preview's top-left, one per panel; clicking one
@@ -2853,9 +2854,12 @@ export function App(props: EditorProps = {}): JSX.Element {
             body={doc.body}
             editable={pageEditable}
             onBody={onPageEdit}
-            onRefused={() => setStatus(t("msg.editInSource"))}
+            onRefused={() => setEditRefused(true)}
             onLine={syncToLine}
-            onOpen={setBlockOpen}
+            onOpen={(block) => {
+              setOpenBlock(block);
+              setEditRefused(false);
+            }}
             onCommand={onBlockCommand}
             onPaste={view && !pageEditable ? undefined : onPreviewPasteImage}
             onClick={(e) => {
