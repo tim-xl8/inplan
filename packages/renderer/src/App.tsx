@@ -3013,7 +3013,7 @@ export function App(props: EditorProps = {}): JSX.Element {
       {view !== "read" && <StatusBar
         modeLabelKey={mode.labelKey}
         status={status}
-        dirty={dirty && serialize(doc) !== checkpoint}
+        dirty={!view && dirty && serialize(doc) !== checkpoint} // a host with its own Save says so itself
         agentThinking={agentThinking}
         messages={agentMessages}
         canTakeBack={agentLocked}
