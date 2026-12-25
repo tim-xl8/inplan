@@ -299,11 +299,14 @@ describe("the review window in a host's views", () => {
     }
   });
 
-  it("waits for the last text also when another view or a pick has just ended the typing", async () => {
+  it.each([
+    ["another view", () => show("comment")],
+    ["a pick", () => fireEvent.click(screen.getAllByRole("button", { name: /comment/i })[0]!)],
+  ])("waits for the last text also when %s has just ended the typing", async (_what, end) => {
     open("edit", ["edit"]);
     await act(async () => {});
     receive({ op: "edit-open", target, html: "Old words" });
-    show("comment");
+    end();
     expect(last("edit")).toEqual({ op: "edit", on: false });
     fireEvent.click(screen.getByRole("button", { name: /finish/i }));
     expect(finished).not.toHaveBeenCalled();
