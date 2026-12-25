@@ -104,11 +104,14 @@ export function usePageEditing(o: {
       after.current.splice(0).forEach((then) => then());
     }
     if (closing !== "closing") return;
-    const late = setTimeout(() => setClosing("closed"), CLOSE_MS);
+    const late = setTimeout(() => { setOpen(null); setClosing("closed"); }, CLOSE_MS);
     return () => clearTimeout(late);
   }, [closing]);
+  // Who waits is not left waiting when the window goes first; a Finish turn that was pressed still goes.
+  useEffect(() => () => after.current.splice(0).forEach((then) => then()), []);
   const settled = (then: () => void): void => {
-    if (!closing && !(open && on)) return then();
+    // Also when the typing was ended a moment ago, by another view or a pick: the page has yet to tell its last text.
+    if (!closing && !open) return then();
     after.current.push(then);
     if (!closing) setClosing("closing");
   };
