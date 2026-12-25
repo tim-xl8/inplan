@@ -333,7 +333,7 @@ const MOD = typeof navigator !== "undefined" && /mac|iphone|ipad/i.test(navigato
 
 /** The buttons that act on the open block, and a line that says what can be done. `refused`: the last click was on
  *  something that is edited in the source only. */
-export function RenderedToolbar({ block, refused = false, run }: { block: OpenBlock | null; refused?: boolean; run: (command: EditCommand) => void }): JSX.Element {
+export function RenderedToolbar({ block, refused = false, hint, run }: { block: OpenBlock | null; refused?: boolean; hint?: string; run: (command: EditCommand) => void }): JSX.Element {
   const t = useT();
   const [address, setAddress] = useState<string | null>(null);
   const [wrong, setWrong] = useState(false);
@@ -357,7 +357,7 @@ export function RenderedToolbar({ block, refused = false, run }: { block: OpenBl
         <button type="button" disabled={!open} title={t("source.link")} aria-label={t("source.link")} aria-expanded={address !== null} aria-controls={`${ids}-link`} onClick={() => { setWrong(false); setAddress((a) => (a === null ? "" : null)); }}><IconLink /></button>
       </div>
       {address === null ? (
-        <span className="ap-muted" role="status">{t(refused ? "msg.editInSource" : open ? "edit.hintOpen" : "edit.hint")}</span>
+        <span className="ap-muted" role="status">{hint ?? t(refused ? "msg.editInSource" : open ? "edit.hintOpen" : "edit.hint")}</span>
       ) : (
         <form id={`${ids}-link`} className="ap-edit-link" onSubmit={(e) => { e.preventDefault(); link(); }}>
           <input

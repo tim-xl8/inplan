@@ -34,6 +34,8 @@ export interface WebTarget {
   /** Page URL and title when the comment was made (a review document can follow links). */
   url?: string;
   title?: string;
+  /** A change to the element's text the comment asks for: its content (HTML) as it was, and as it should be. */
+  edit?: { before: string; after: string };
 }
 
 /** A single comment / reply / answer, stored in the document's data block. */

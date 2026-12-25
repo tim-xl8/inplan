@@ -6,10 +6,11 @@
 import { useCallback, useEffect, useRef, useState, type JSX, type ReactNode } from "react";
 import { LogEventType, isReviewPath, parse, readReviewSrc, serialize, type ParsedDocument } from "@inplan/core";
 import { AgentThinking } from "../AgentThinking";
-import { hostApi, type Api, type DocPayload, type ProfileState } from "../api";
+import { hostApi, type Api, type DocPayload, type ProfileState, type ViewMode } from "../api";
 import { USER_AUTHOR } from "../author";
 import { useT } from "../i18n";
 import { ReviewView } from "./ReviewView";
+import { useHostView } from "../viewMode";
 
 type Phase = { kind: "checking" } | { kind: "failed" } | { kind: "other" } | { kind: "review"; payload: DocPayload };
 
@@ -64,6 +65,8 @@ function ReviewApp({ payload, onReload }: { payload: DocPayload; onReload: () =>
   const [attempt, setAttempt] = useState(0);
   const [profile, setProfile] = useState<ProfileState | null>(() => api.profile?.get() ?? null);
   const docRef = useRef(doc);
+  const view = useHostView();
+  const onViews = useCallback((views: ViewMode[]) => api.viewMode?.offer?.(views), [api]);
   docRef.current = doc;
 
   useEffect(() => api.profile?.subscribe(setProfile), [api.profile]);
@@ -193,6 +196,8 @@ function ReviewApp({ payload, onReload }: { payload: DocPayload; onReload: () =>
         {...(page?.fallbackUrl ? { fallbackUrl: page.fallbackUrl } : {})}
         onChange={onChange}
         onFinishTurn={finishTurn}
+        view={view}
+        onViews={onViews}
       />
     </div>
   );

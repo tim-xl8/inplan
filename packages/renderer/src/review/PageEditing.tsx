@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The review window's Edit and Source views of a web page: the buttons over the page, and the HTML of the part being
+// typed on beside it. pageEditor.ts has the messages and how an edit becomes a comment.
+
+import { useEffect, useRef, useState, type JSX, type RefObject } from "react";
+import type { ParsedDocument } from "@inplan/core";
+import type { ViewMode } from "../api";
+import { useT } from "../i18n";
+import { RenderedToolbar } from "../RenderedMarkdown";
+import type { PageAdapter } from "./adapter";
+import { pageEdits, withEdit } from "./pageEditor";
+
+const WRITE_MS = 300;
+
+export interface PageEditing {
+  /** The view to show: the host's, but for one this page cannot have. Null: the host has no control of its own. */
+  view: ViewMode | null;
+  toolbar: JSX.Element | null;
+  source: JSX.Element | null;
+}
+
+export function usePageEditing(o: {
+  adapter: PageAdapter | null;
+  view: ViewMode | null;
+  /** Nothing can be typed now: the agent has the document, or an element is being picked. */
+  paused: boolean;
+  doc: ParsedDocument;
+  docRef: RefObject<ParsedDocument>;
+  author: string;
+  onChange(doc: ParsedDocument): void;
+  /** Which views this page can have, for the host's control. */
+  onViews?: ((views: ViewMode[]) => void) | undefined;
+}): PageEditing {
+  const t = useT();
+  const editor = o.adapter?.editor ?? null;
+  const [can, setCan] = useState(false);
+  const [open, setOpen] = useState<{ html: string } | null>(null);
+  const [missed, setMissed] = useState(false);
+  const latest = useRef(o);
+  latest.current = o;
+  const area = useRef<HTMLTextAreaElement>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  const editing = o.view === "edit" || o.view === "source";
+  const view = editing && !can ? "comment" : o.view;
+
+  useEffect(() => {
+    setOpen(null);
+    if (!editor) { setCan(false); return; }
+    const off = [
+      editor.onCan(setCan),
+      editor.onOpen((next) => { clearTimeout(timer.current); setOpen(next && { html: next.html }); setMissed(false); }),
+      editor.onMiss(() => setMissed(true)),
+      editor.onEdited((edited) => {
+        // Not under the hands of someone typing the HTML itself.
+        if (area.current?.ownerDocument.activeElement !== area.current) setOpen((cur) => cur && { html: edited.after });
+        const { docRef, author, onChange } = latest.current;
+        const next = withEdit(docRef.current!, edited, author);
+        if (next !== docRef.current) onChange(next);
+      }),
+    ];
+    return () => { clearTimeout(timer.current); off.forEach((f) => f()); };
+  }, [editor]);
+
+  const { onViews } = o;
+  useEffect(() => onViews?.(can ? ["read", "comment", "edit", "source"] : ["read", "comment"]), [onViews, can]);
+  // Reading is the page as it is.
+  const editsJson = JSON.stringify(o.view === "read" ? [] : pageEdits(o.doc));
+  useEffect(() => editor?.show(JSON.parse(editsJson)), [editor, editsJson]);
+  const on = editing && can && !o.paused;
+  useEffect(() => editor?.set(on), [editor, on]);
+
+  const typed = (html: string): void => {
+    setOpen({ html });
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => editor?.write(html), WRITE_MS);
+  };
+  return {
+    view,
+    toolbar: editing && can ? (
+      <RenderedToolbar block={on && open ? { link: true } : null} hint={t(missed ? "review.editMiss" : open ? "edit.hintOpen" : "review.editHint")} run={(command) => editor?.run(command)} />
+    ) : null,
+    source: view === "source" ? (
+      <aside className="ap-review-rail ap-review-source" aria-label={t("review.source")}>
+        <label>
+          {t("review.source")}
+          <textarea ref={area} spellCheck={false} disabled={!on || !open} value={open?.html ?? ""} placeholder={t("review.sourceEmpty")} onChange={(e) => typed(e.target.value)} />
+        </label>
+      </aside>
+    ) : null,
+  };
+}

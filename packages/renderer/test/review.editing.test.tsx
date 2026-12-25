@@ -1,0 +1,211 @@
+// @vitest-environment happy-dom
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Typing on a reviewed web page: the messages with the viewer, how an edit becomes a comment, and what the window shows
+// in each of a host's views.
+
+import { parse, serialize, type ParsedDocument, type WebTarget } from "@inplan/core";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ViewMode } from "../src/api";
+import { addReply } from "../src/docOps";
+import { createPageEditor, editText, pageEdits, withEdit, type PageEdit } from "../src/review/pageEditor";
+import type { PageAdapter } from "../src/review/adapter";
+import { ReviewView } from "../src/review/ReviewView";
+
+const target: WebTarget = { tag: "p", selector: "#lead", text: "Old words", box: { x: 0, y: 0, w: 1, h: 1 }, vw: 1, vh: 1 };
+const empty: ParsedDocument = { body: '<iframe data-inplan-src="https://x.test/"></iframe>\n', comments: [], version: 1 };
+afterEach(cleanup);
+
+describe("an edit as a comment", () => {
+  it("says what to change in words, and as HTML when more than words changed", () => {
+    expect(editText("Old words", "New words")).toBe("Change “Old words” to “New words”");
+    expect(editText("Old <b>words</b>", "New <b>words</b>")).toBe("Change “Old words” to “New words”");
+    expect(editText("Old words", "Old <b>words</b>")).toBe("Change how this text is written: “Old words”\nAs HTML: Old <b>words</b>");
+    expect(editText("Old words", "New <b>words</b>")).toBe("Change “Old words” to “New words”\nAs HTML: New <b>words</b>");
+    expect(editText("Old", "")).toBe("Remove this text: “Old”");
+    expect(editText('<img data-picture="0" alt="Logo"> Us', '<img data-picture="0" alt="Logo"> We')).toBe("Change “[picture: Logo] Us” to “[picture: Logo] We”");
+    expect(editText("a &lt;b&gt;", "a<br>&lt;b&gt;")).toBe("Change “a <b>” to “a\n<b>”\nAs HTML: a<br>&lt;b&gt;");
+  });
+
+  it("is one comment for each element, kept in the document, and gone when the text is as it was", () => {
+    const one = withEdit(empty, { target, before: "Old words", after: "New words" }, "Kim");
+    expect(one.comments).toMatchObject([{ author: "Kim", anchor: "doc", text: "Change “Old words” to “New words”", target: { selector: "#lead", edit: { before: "Old words", after: "New words" } } }]);
+    const read = parse(serialize(one));
+    expect(pageEdits(read)).toEqual([{ id: one.comments[0]!.id, target: one.comments[0]!.target, before: "Old words", after: "New words" }]);
+    const again = withEdit(read, { target, before: "Old words", after: "Newer" }, "Kim");
+    expect(again.comments).toHaveLength(1);
+    expect(again.comments[0]).toMatchObject({ id: one.comments[0]!.id, text: "Change “Old words” to “Newer”", target: { edit: { after: "Newer" } } });
+    expect(withEdit(again, { target: { ...target, f: "frame" }, before: "Old words", after: "x" }, "Kim").comments).toHaveLength(2); // the same selector in another frame
+    expect(withEdit(again, { target, before: "Old words", after: "Old words" }, "Kim").comments).toEqual([]);
+    expect(withEdit(empty, { target, before: "a", after: "a" }, "Kim")).toBe(empty);
+  });
+
+  it("keeps a conversation when its edit is undone, and leaves a resolved one alone", () => {
+    const one = withEdit(empty, { target, before: "a", after: "b" }, "Kim");
+    const answered = addReply(one, one.comments[0]!.id, "Why?", "Agent").doc;
+    const undone = withEdit(answered, { target, before: "a", after: "a" }, "Kim");
+    expect(undone.comments.map((c) => [c.text, c.resolved])).toEqual([["Change “a” to “b”", true], ["Why?", false]]);
+    expect(pageEdits(undone)).toEqual([]);
+    expect(withEdit(undone, { target, before: "a", after: "c" }, "Kim").comments).toHaveLength(3);
+  });
+});
+
+describe("the messages with the viewer", () => {
+  it("sends nothing to one that cannot edit; says it all again to one that starts over", () => {
+    const send = vi.fn();
+    const { editor, receive } = createPageEditor(send);
+    const can = vi.fn();
+    editor.onCan(can);
+    const edits: PageEdit[] = [{ id: "e", target, before: "a", after: "b" }];
+    editor.set(true);
+    editor.show(edits);
+    editor.run({ name: "bold" });
+    editor.write("x");
+    expect(receive({ op: "ready" })).toBe(false); // the adapter's too
+    expect(send).not.toHaveBeenCalled();
+    receive({ op: "ready", can: ["edit"] });
+    const all = [[{ op: "edits", edits }], [{ op: "edit", on: true }]];
+    expect(send.mock.calls).toEqual(all);
+    expect(can.mock.calls).toEqual([[false], [false], [true]]);
+    receive({ op: "mode", on: false });
+    expect(send.mock.calls).toEqual([...all, ...all]);
+    send.mockClear();
+    editor.set(true); // as it is
+    editor.run({ name: "link", href: "https://x.test" });
+    editor.run({ name: "focus" });
+    editor.write("<b>x</b>");
+    expect(send.mock.calls).toEqual([[{ op: "format", name: "link", href: "https://x.test" }], [{ op: "edit-html", html: "<b>x</b>" }]]);
+  });
+
+  it("takes only well-formed ones", () => {
+    const { editor, receive } = createPageEditor(() => {});
+    const open = vi.fn(), edited = vi.fn(), miss = vi.fn();
+    editor.onOpen(open);
+    editor.onEdited(edited);
+    editor.onMiss(miss);
+    expect(receive({ op: "edit-open", target: {}, html: "x" })).toBe(false);
+    expect(receive({ op: "edited", target, before: "a" })).toBe(false);
+    expect(receive({ op: "pick", target })).toBe(false);
+    receive({ op: "edit-open", target, html: "x" });
+    receive({ op: "edited", target, before: "a", after: "b" });
+    receive({ op: "edit-close" });
+    receive({ op: "edit-miss" });
+    expect(open.mock.calls).toEqual([[{ target, html: "x" }], [null]]);
+    expect(edited.mock.calls).toEqual([[{ target, before: "a", after: "b" }]]);
+    expect(miss).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the review window in a host's views", () => {
+  let sent: Record<string, unknown>[];
+  let receive: (m: Record<string, unknown>) => void;
+  let doc: ParsedDocument;
+  let show: (view: ViewMode | null, more?: { readOnly?: boolean }) => void;
+  const views = vi.fn();
+  const pins = vi.fn();
+  beforeEach(() => { sent = []; views.mockClear(); pins.mockClear(); });
+
+  function open(view: ViewMode | null, can: string[] | undefined, start = empty) {
+    const typing = createPageEditor((m) => sent.push(m));
+    receive = (m) => act(() => void typing.receive(m));
+    const off = () => () => {};
+    const adapter = { setCommentMode: vi.fn(), setPins: pins, focus: vi.fn(), onPick: off, onPinClick: off, onStates: off, editor: typing.editor, ready: Promise.resolve(), destroy() {} } as unknown as PageAdapter;
+    const createAdapter = () => adapter;
+    function Host(p: { view: ViewMode | null; readOnly?: boolean }) {
+      const [value, setValue] = useState(start);
+      doc = value;
+      return <ReviewView doc={value} author="Kim" pageUrl="about:blank" createAdapter={createAdapter} onChange={setValue} onFinishTurn={() => {}} view={p.view} onViews={views} readOnly={p.readOnly === true} />;
+    }
+    const r = render(<Host view={view} />);
+    show = (next, more = {}) => r.rerender(<Host view={next} {...more} />);
+    receive({ op: "ready", ...(can ? { can } : {}) });
+  }
+  const last = (op: string) => sent.filter((m) => m.op === op).at(-1);
+  const rail = () => screen.queryByRole("complementary", { name: /comments/i });
+  const pane = () => screen.queryByRole("textbox", { name: /HTML of the part/ }) as HTMLTextAreaElement | null;
+  const said = () => within(screen.getByRole("toolbar", { name: "Format the text" })).getByRole("status").textContent;
+  const bars = () => screen.queryAllByRole("toolbar").length;
+
+  it("read: the page alone, as it is", () => {
+    open("read", ["edit"], withEdit(empty, { target, before: "a", after: "b" }, "Kim"));
+    expect(bars()).toBe(0);
+    expect(rail()).toBeNull();
+    expect(pins).toHaveBeenLastCalledWith([]);
+    expect(last("edits")).toEqual({ op: "edits", edits: [] });
+    show("comment");
+    expect(rail()).toBeTruthy();
+    expect(pins.mock.lastCall![0]).toHaveLength(1);
+    expect(last("edits")!.edits).toHaveLength(1);
+    expect(last("edit")).toEqual({ op: "edit", on: false });
+  });
+
+  it("edit: what is typed on the page becomes a comment beside it", () => {
+    open("edit", ["edit"]);
+    expect(views).toHaveBeenLastCalledWith(["read", "comment", "edit", "source"]);
+    expect(last("edit")).toEqual({ op: "edit", on: true });
+    expect(said()).toContain("the website stays as it is");
+    expect((screen.getByRole("button", { name: "Bold" }) as HTMLButtonElement).disabled).toBe(true);
+    receive({ op: "edit-miss" });
+    expect(said()).toContain("no text to edit there");
+    receive({ op: "edit-open", target, html: "Old words" });
+    fireEvent.click(screen.getByRole("button", { name: "Bold" }));
+    expect(last("format")).toEqual({ op: "format", name: "bold" });
+    receive({ op: "edited", target, before: "Old words", after: "New words" });
+    expect(rail()!.textContent).toContain("Change “Old words” to “New words”");
+    expect(last("edits")!.edits).toMatchObject([{ before: "Old words", after: "New words" }]);
+    receive({ op: "edited", target, before: "Old words", after: "Old words" });
+    expect(doc.comments).toEqual([]);
+    expect(last("edits")!.edits).toEqual([]);
+  });
+
+  it("source: the HTML of the open part follows the page, and the page follows it", () => {
+    vi.useFakeTimers();
+    try {
+      open("source", ["edit"]);
+      expect(rail()).toBeNull();
+      expect(pane()!.disabled).toBe(true);
+      receive({ op: "edit-open", target, html: "Old words" });
+      expect(pane()!.value).toBe("Old words");
+      receive({ op: "edited", target, before: "Old words", after: "Old <b>words</b>" });
+      expect(pane()!.value).toBe("Old <b>words</b>");
+      pane()!.focus();
+      fireEvent.change(pane()!, { target: { value: "New <b>wor" } });
+      expect(last("edit-html")).toBeUndefined();
+      act(() => void vi.advanceTimersByTime(400));
+      expect(last("edit-html")).toEqual({ op: "edit-html", html: "New <b>wor" });
+      receive({ op: "edited", target, before: "Old words", after: "New <b>wor</b>" });
+      expect(pane()!.value).toBe("New <b>wor"); // as it is being typed
+      expect(doc.comments[0]!.target!.edit!.after).toBe("New <b>wor</b>");
+      receive({ op: "edit-close" });
+      expect(pane()!.disabled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops the typing while an element is picked, and while the agent has the document", async () => {
+    open("edit", ["edit"]);
+    await act(async () => {}); // the page is ready to be picked in
+    fireEvent.click(screen.getAllByRole("button", { name: /comment/i })[0]!);
+    expect(last("edit")).toEqual({ op: "edit", on: false });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(last("edit")).toEqual({ op: "edit", on: true });
+    show("edit", { readOnly: true });
+    expect(last("edit")).toEqual({ op: "edit", on: false });
+  });
+
+  it("offers comments only where the page cannot be typed on, and leaves a host without views as it was", () => {
+    open("edit", undefined);
+    expect(views).toHaveBeenLastCalledWith(["read", "comment"]);
+    expect(rail()).toBeTruthy();
+    expect(bars()).toBe(1);
+    expect(sent).toEqual([]);
+    cleanup();
+    open(null, ["edit"]);
+    expect(rail()).toBeTruthy();
+    expect(bars()).toBe(1);
+    expect(last("edit")).toEqual({ op: "edit", on: false });
+  });
+});

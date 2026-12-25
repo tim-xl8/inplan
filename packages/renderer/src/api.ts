@@ -305,6 +305,8 @@ export type ViewMode = "read" | "comment" | "edit" | "source";
 export interface ViewModeController {
   get(): ViewMode;
   subscribe(cb: () => void): () => void;
+  /** The views this document can have, when that is known: a web page may not be one that can be typed on. */
+  offer?(views: ViewMode[]): void;
 }
 
 export interface Api {
