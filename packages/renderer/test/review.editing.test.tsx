@@ -120,13 +120,14 @@ describe("the review window in a host's views", () => {
   let show: (view: ViewMode | null, more?: { readOnly?: boolean }) => void;
   const views = vi.fn();
   const pins = vi.fn();
+  const picking = vi.fn();
   beforeEach(() => { sent = []; views.mockClear(); pins.mockClear(); });
 
   function open(view: ViewMode | null, can: string[] | undefined, start = empty) {
     const typing = createPageEditor((m) => sent.push(m));
     receive = (m) => act(() => void typing.receive(m));
     const off = () => () => {};
-    const adapter = { setCommentMode: vi.fn(), setPins: pins, focus: vi.fn(), onPick: off, onPinClick: off, onStates: off, editor: typing.editor, ready: Promise.resolve(), destroy() {} } as unknown as PageAdapter;
+    const adapter = { setCommentMode: picking, setPins: pins, focus: vi.fn(), onPick: off, onPinClick: off, onStates: off, editor: typing.editor, ready: Promise.resolve(), destroy() {} } as unknown as PageAdapter;
     const createAdapter = () => adapter;
     function Host(p: { view: ViewMode | null; readOnly?: boolean }) {
       const [value, setValue] = useState(start);
@@ -229,6 +230,37 @@ describe("the review window in a host's views", () => {
     expect(said()).toContain("cannot be changed now");
     show("source", { readOnly: true });
     expect(pane()!.placeholder).toContain("cannot be changed now");
+  });
+
+  it("changes nothing of a document the agent has just taken, whatever was on its way", () => {
+    vi.useFakeTimers();
+    try {
+      open("source", ["edit"]);
+      receive({ op: "edit-open", target, html: "Old words" });
+      fireEvent.change(pane()!, { target: { value: "New" } });
+      show("source", { readOnly: true });
+      act(() => void vi.advanceTimersByTime(1000));
+      receive({ op: "edited", target, before: "Old words", after: "Late" });
+      expect(last("edit-html")).toBeUndefined();
+      expect(doc.comments).toEqual([]);
+      show("source");
+      receive({ op: "edited", target, before: "Old words", after: "In time" });
+      expect(doc.comments).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ends the picking when its comments go off the screen", async () => {
+    for (const view of ["read", "source"] as const) {
+      open("comment", ["edit"]);
+      await act(async () => {});
+      fireEvent.click(screen.getAllByRole("button", { name: /comment/i })[0]!);
+      expect(picking).toHaveBeenLastCalledWith(true);
+      show(view);
+      expect(picking).toHaveBeenLastCalledWith(false);
+      cleanup();
+    }
   });
 
   it("offers comments only where the page cannot be typed on, and leaves a host without views as it was", () => {

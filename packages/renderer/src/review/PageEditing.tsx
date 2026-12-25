@@ -53,6 +53,7 @@ export function usePageEditing(o: {
       editor.onOpen((next) => { clearTimeout(timer.current); setOpen(next && { html: next.html }); setMissed(false); }),
       editor.onMiss(() => setMissed(true)),
       editor.onEdited((edited) => {
+        if (latest.current.paused === "locked") return; // sent before the page heard that the agent has the document
         // Not under the hands of someone typing the HTML itself.
         if (area.current?.ownerDocument.activeElement !== area.current) setOpen((cur) => cur && { html: edited.after });
         const { docRef, author, onChange } = latest.current;
@@ -69,7 +70,10 @@ export function usePageEditing(o: {
   const editsJson = JSON.stringify(o.view === "read" ? [] : pageEdits(o.doc));
   useEffect(() => editor?.show(JSON.parse(editsJson)), [editor, editsJson]);
   const on = editing && can && !o.paused;
-  useEffect(() => editor?.set(on), [editor, on]);
+  useEffect(() => {
+    if (!on) clearTimeout(timer.current); // nor is what was typed in the pane a moment ago
+    editor?.set(on);
+  }, [editor, on]);
 
   const typed = (html: string): void => {
     setOpen({ html });
