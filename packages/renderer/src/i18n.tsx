@@ -132,6 +132,7 @@ export const EN: Catalog = {
   "review.sourceEmpty": "Click text on the page to see its HTML here",
   "review.editHint": "Click text to change it. The agent gets it with Finish turn; the website is not changed",
   "review.editMiss": "There is no text to edit there. You can comment on it instead",
+  "review.editClosing": "Taking your last change…",
   "review.editLocked": "The page cannot be changed now",
   "review.editPicking": "Select an element to comment on, or press Esc to go back to typing",
   "edit.tools": "Format the text",

@@ -66,6 +66,7 @@ function ReviewApp({ payload, onReload }: { payload: DocPayload; onReload: () =>
   const [profile, setProfile] = useState<ProfileState | null>(() => api.profile?.get() ?? null);
   const docRef = useRef(doc);
   const view = useHostView();
+  const onSettle = useCallback((settle: () => Promise<void>) => api.viewMode?.onSettle?.(settle) ?? (() => {}), [api]);
   const onViews = useCallback((views: ViewMode[]) => api.viewMode?.offer?.(views), [api]);
   docRef.current = doc;
 
@@ -198,6 +199,7 @@ function ReviewApp({ payload, onReload }: { payload: DocPayload; onReload: () =>
         onFinishTurn={finishTurn}
         view={view}
         onViews={onViews}
+        onSettle={onSettle}
       />
     </div>
   );

@@ -307,6 +307,8 @@ export interface ViewModeController {
   subscribe(cb: () => void): () => void;
   /** The views this document can have, when that is known: a web page may not be one that can be typed on. */
   offer?(views: ViewMode[]): void;
+  /** Gives the host a way to have all that is being typed in the document, before it closes the editor. Returns a disposer. */
+  onSettle?(settle: () => Promise<void>): () => void;
 }
 
 export interface Api {

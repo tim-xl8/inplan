@@ -199,6 +199,7 @@ body {
 .ap-iconrow { display: inline-flex; align-items: center; gap: 6px; }
 .ap-iconbtn { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 1px solid var(--line-strong); background: var(--bg); border-radius: 7px; color: var(--fg); cursor: pointer; transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease; }
 .ap-iconbtn:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.ap-iconbtn[aria-disabled="true"], .ap-textbtn[aria-disabled="true"] { opacity: 0.4; cursor: default; }
 .ap-iconbtn:disabled { opacity: 0.4; cursor: default; }
 /* A toggle icon button that's currently "on" (e.g. an open side panel). */
 .ap-iconbtn.active { background: var(--accent); border-color: var(--accent); color: #fbfaf6; }
@@ -642,6 +643,7 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outlin
 .ap-review-window .ap-textbtn.ap-review-delete:hover:not(:disabled) { background: var(--danger); color: var(--bg); }
 .ap-review-filter { min-height: 28px; padding: 3px 10px; font: inherit; font-size: 12px; color: var(--fg); }
 .ap-review-rail:focus { outline: none; }
+.ap-review-rail[hidden] { display: none; }
 .ap-review-source label { display: flex; flex-direction: column; gap: 6px; height: 100%; font-size: 12px; color: var(--muted); }
 .ap-review-source textarea { flex: 1; min-height: 96px; box-sizing: border-box; width: 100%; resize: none; font: 13px/1.5 var(--mono); color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
 .ap-review-window :is(button, input, textarea):focus-visible, .ap-review-thinking button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

@@ -42,6 +42,13 @@ describe("an edit as a comment", () => {
     expect(withEdit(empty, { target, before: "a", after: "a" }, "Kim")).toBe(empty);
   });
 
+  it("is another comment for the same place on another page, whose words are not the same", () => {
+    const one = withEdit(empty, { target, before: "Home", after: "Start" }, "Kim");
+    const two = withEdit(one, { target, before: "About", after: "Who we are" }, "Kim");
+    expect(two.comments.map((c) => c.text)).toEqual(["Change “Home” to “Start”", "Change “About” to “Who we are”"]);
+    expect(withEdit(two, { target, before: "Home", after: "Home" }, "Kim").comments).toEqual([two.comments[1]]);
+  });
+
   it("asks to remove what is typed away, and names a picture where there are no words", () => {
     expect(editText("Old", "  ")).toBe("Remove this text: “Old”");
     expect(editText('<img data-picture="0" alt="Logo">', "Us")).toBe("Change “[picture: Logo]” to “Us”\nAs HTML: Us");
@@ -121,7 +128,9 @@ describe("the review window in a host's views", () => {
   const views = vi.fn();
   const pins = vi.fn();
   const picking = vi.fn();
-  beforeEach(() => { sent = []; views.mockClear(); pins.mockClear(); });
+  let settling: () => Promise<void>;
+  const finished = vi.fn();
+  beforeEach(() => { sent = []; views.mockClear(); pins.mockClear(); finished.mockClear(); });
 
   function open(view: ViewMode | null, can: string[] | undefined, start = empty) {
     const typing = createPageEditor((m) => sent.push(m));
@@ -132,7 +141,7 @@ describe("the review window in a host's views", () => {
     function Host(p: { view: ViewMode | null; readOnly?: boolean }) {
       const [value, setValue] = useState(start);
       doc = value;
-      return <ReviewView doc={value} author="Kim" pageUrl="about:blank" createAdapter={createAdapter} onChange={setValue} onFinishTurn={() => {}} view={p.view} onViews={views} readOnly={p.readOnly === true} />;
+      return <ReviewView doc={value} author="Kim" pageUrl="about:blank" createAdapter={createAdapter} onChange={setValue} onFinishTurn={() => finished(value.comments.map((c) => c.text))} view={p.view} onViews={views} onSettle={(settle) => { settling = settle; return () => {}; }} readOnly={p.readOnly === true} />;
     }
     const r = render(<Host view={view} />);
     show = (next, more = {}) => r.rerender(<Host view={next} {...more} />);
@@ -232,6 +241,80 @@ describe("the review window in a host's views", () => {
     expect(pane()!.placeholder).toContain("cannot be changed now");
   });
 
+  it("keeps what was just typed in the pane when it is left, for a button or for another view", () => {
+    vi.useFakeTimers();
+    try {
+      open("source", ["edit"]);
+      receive({ op: "edit-open", target, html: "Old words" });
+      fireEvent.change(pane()!, { target: { value: "New" } });
+      fireEvent.blur(pane()!);
+      expect(last("edit-html")).toEqual({ op: "edit-html", html: "New" });
+      fireEvent.change(pane()!, { target: { value: "Newer" } });
+      show("comment");
+      expect(sent.slice(-2)).toEqual([{ op: "edit-html", html: "Newer" }, { op: "edit", on: false }]);
+      act(() => void vi.advanceTimersByTime(1000));
+      expect(sent.filter((m) => m.op === "edit-html")).toHaveLength(2);
+      show("source");
+      receive({ op: "edit-open", target, html: "Old words" });
+      fireEvent.change(pane()!, { target: { value: "Paused" } });
+      act(() => void vi.advanceTimersByTime(400)); // written by the pause
+      fireEvent.blur(pane()!);
+      expect(sent.filter((m) => m.op === "edit-html").map((m) => m.html)).toEqual(["New", "Newer", "Paused"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("hands the turn over with what was typed last, once the page has told it", () => {
+    vi.useFakeTimers();
+    try {
+      open("source", ["edit"]);
+      const button = () => screen.getByRole("button", { name: /finish/i }) as HTMLButtonElement;
+      const finish = () => fireEvent.click(button());
+      finish(); // nothing is being typed
+      expect(finished.mock.calls).toEqual([[[]]]);
+      receive({ op: "edit-open", target, html: "Old words" });
+      fireEvent.change(pane()!, { target: { value: "New words" } });
+      finish();
+      expect(finished).toHaveBeenCalledTimes(1);
+      expect(sent.slice(-2)).toEqual([{ op: "edit-html", html: "New words" }, { op: "edit", on: false }]);
+      expect(button().getAttribute("aria-disabled")).toBe("true");
+      expect(button().disabled).toBe(false); // the keyboard stays on it
+      expect(said()).toContain("last change");
+      finish(); // pressed again, by someone who saw nothing happen
+      receive({ op: "edited", target, before: "Old words", after: "New words" });
+      expect(finished).toHaveBeenCalledTimes(1);
+      receive({ op: "edit-close" });
+      expect(button().getAttribute("aria-disabled")).not.toBe("true");
+      expect(finished.mock.calls.slice(1)).toEqual([[["Change “Old words” to “New words”"]]]);
+      expect(last("edit")).toEqual({ op: "edit", on: true }); // as before, for a turn that did not start
+      // A page that does not answer does not keep the turn.
+      receive({ op: "edit-open", target, html: "New words" });
+      finish();
+      expect(finished).toHaveBeenCalledTimes(2);
+      act(() => void vi.advanceTimersByTime(1000));
+      expect(finished).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("tells a host that closes it once all that was typed is in the document", async () => {
+    open("edit", ["edit"]);
+    const done = vi.fn();
+    await act(async () => { await settling(); }); // nothing is being typed
+    receive({ op: "edit-open", target, html: "Old words" });
+    act(() => { void settling().then(() => done(doc.comments.length)); void settling().then(() => done("both")); });
+    await act(async () => {});
+    expect(last("edit")).toEqual({ op: "edit", on: false });
+    expect(done).not.toHaveBeenCalled();
+    receive({ op: "edited", target, before: "Old words", after: "New words" });
+    receive({ op: "edit-close" });
+    await act(async () => {});
+    expect(done.mock.calls).toEqual([[1], ["both"]]);
+    expect(finished).not.toHaveBeenCalled();
+  });
+
   it("changes nothing of a document the agent has just taken, whatever was on its way", () => {
     vi.useFakeTimers();
     try {
@@ -248,6 +331,21 @@ describe("the review window in a host's views", () => {
       expect(doc.comments).toHaveLength(1);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("keeps a comment and a reply half written while the comments are off the screen", async () => {
+    open("comment", ["edit"], withEdit(empty, { target, before: "a", after: "b" }, "Kim"));
+    await act(async () => {});
+    const reply = () => document.querySelector<HTMLInputElement | HTMLTextAreaElement>(".ap-review-card .ap-review-actions :is(input, textarea)")!;
+    fireEvent.change(reply(), { target: { value: "but wh" } });
+    for (const view of ["read", "source"] as const) {
+      show(view);
+      expect(rail()).toBeNull();
+      expect(reply().value).toBe("but wh"); // where a host looks for unfinished text
+      show("comment");
+      expect(rail()).toBeTruthy();
+      expect(reply().value).toBe("but wh");
     }
   });
 

@@ -109,9 +109,10 @@ export function editText(before: string, after: string): string {
 const sameElement = (a: WebTarget, b: WebTarget): boolean => a.selector === b.selector && (a.f ?? "") === (b.f ?? "");
 
 /** The document with this edit: a new comment on the element, the one there with the new text, or, when the element says
- *  again what it said, none (kept, resolved, if someone has replied to it). */
+ *  again what it said, none (kept, resolved, if someone has replied to it). The one there is of the same words too: another
+ *  page of the site can have another element where this one is. */
 export function withEdit(doc: ParsedDocument, { target, before, after }: EditedElement, author: string): ParsedDocument {
-  const was = doc.comments.find((c) => !c.resolved && editOf(c) && c.target && sameElement(c.target, target));
+  const was = doc.comments.find((c) => !c.resolved && editOf(c)?.before === before && c.target && sameElement(c.target, target));
   const same = before === after;
   if (!was) return same ? doc : addWebComment(doc, { ...target, edit: { before, after } }, { text: editText(before, after), author }).doc;
   if (same && !doc.comments.some((c) => c.parentId === was.id)) return deleteComment(doc, was.id);
