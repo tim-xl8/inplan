@@ -167,9 +167,11 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
     (head ?? railRef.current)?.focus();
   }, [doc]);
 
-  const { view, toolbar, source } = usePageEditing({ adapter, view: props.view ?? null, paused: readOnly === true || mode, doc, docRef, author, onChange, onViews: props.onViews });
+  const { view, toolbar, source } = usePageEditing({ adapter, view: props.view ?? null, paused: readOnly ? "locked" : mode ? "picking" : null, doc, docRef, author, onChange, onViews: props.onViews });
   const reading = view === "read";
-  useEffect(() => { if (reading) setMode(false); }, [reading]);
+  // The comments are not on screen while reading, nor beside the source: no picking, and nothing that acts on their list.
+  const commenting = !reading && source === null;
+  useEffect(() => { if (!commenting) setMode(false); }, [commenting]);
   useEffect(() => adapter?.setCommentMode(mode && !readOnly), [adapter, mode, readOnly]);
   // Keyed by content, not identity: the page answers every pin update with its states, and a state
   // update that changed nothing must not send the same pins back (that would loop).
@@ -196,6 +198,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
   return (
     <div className="ap-review-window">
       {!reading && <div className="ap-review-bar" role="toolbar" aria-label={tr("review.toolbar")}>
+        {commenting && <>
         <button className="ap-textbtn" type="button" aria-pressed={mode && canPick} disabled={!canPick} onClick={() => setMode((m) => !m)} aria-describedby={hint ? modeHintId : undefined}>
           {tr("review.commentOnElement")}
         </button>
@@ -206,6 +209,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
         <button type="button" className={`ap-chip ap-review-filter${showResolved ? " on" : ""}`} aria-pressed={showResolved} onClick={() => setShowResolved((v) => !v)}>
           {tr("review.showResolved", { n: resolvedShown })}
         </button>
+        </>}
         <span className="ap-review-spacer" />
         {onFinishTurn && !readOnly && (
           <button className="ap-textbtn" type="button" onClick={onFinishTurn}>

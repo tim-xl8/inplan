@@ -23,8 +23,8 @@ export interface PageEditing {
 export function usePageEditing(o: {
   adapter: PageAdapter | null;
   view: ViewMode | null;
-  /** Nothing can be typed now: the agent has the document, or an element is being picked. */
-  paused: boolean;
+  /** Why nothing can be typed now: the document is locked (the agent has it), or an element is being picked. */
+  paused: "locked" | "picking" | null;
   doc: ParsedDocument;
   docRef: RefObject<ParsedDocument>;
   author: string;
@@ -76,16 +76,22 @@ export function usePageEditing(o: {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => editor?.write(html), WRITE_MS);
   };
+  const hint = o.paused ? t(o.paused === "picking" ? "review.editPicking" : "review.editLocked") : null;
   return {
     view,
     toolbar: editing && can ? (
-      <RenderedToolbar block={on && open ? { link: true } : null} hint={t(missed ? "review.editMiss" : open ? "edit.hintOpen" : "review.editHint")} run={(command) => editor?.run(command)} />
+      <RenderedToolbar
+        // The page does not say what is selected: Remove link is there when the part has a link.
+        block={on && open ? { link: /<a[\s>]/i.test(open.html) } : null}
+        hint={hint ?? t(missed ? "review.editMiss" : open ? "edit.hintOpen" : "review.editHint")}
+        run={(command) => editor?.run(command)}
+      />
     ) : null,
     source: view === "source" ? (
       <aside className="ap-review-rail ap-review-source" aria-label={t("review.source")}>
         <label>
           {t("review.source")}
-          <textarea ref={area} spellCheck={false} disabled={!on || !open} value={open?.html ?? ""} placeholder={t("review.sourceEmpty")} onChange={(e) => typed(e.target.value)} />
+          <textarea ref={area} spellCheck={false} disabled={!on || !open} value={open?.html ?? ""} placeholder={hint ?? t("review.sourceEmpty")} onChange={(e) => typed(e.target.value)} />
         </label>
       </aside>
     ) : null,

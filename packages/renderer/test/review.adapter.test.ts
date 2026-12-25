@@ -93,4 +93,27 @@ describe("RadioWright adapter", () => {
     expect(err).toHaveBeenCalledTimes(1);
     expect(err).toHaveBeenCalledWith({ code: "unreachable", message: "Could not reach http://x." });
   });
+
+  it("gives the page editor its messages, from the viewer only, and keeps them from the rest", async () => {
+    const { win, adapter, from } = setup();
+    const can = vi.fn(), open = vi.fn(), pick = vi.fn(), pin = vi.fn();
+    adapter.editor!.onCan(can);
+    adapter.editor!.onOpen(open);
+    adapter.onPick(pick);
+    adapter.onPinClick(pin);
+    from({ rw: "comment", op: "ready", can: ["edit"] }, "http://evil.example");
+    from({ rw: "comment", op: "ready", can: ["edit"] }, ORIGIN, { postMessage: vi.fn() });
+    expect(can.mock.calls).toEqual([[false]]);
+    from({ rw: "comment", op: "ready", can: ["edit"] });
+    await adapter.ready; // the adapter's own part of the same message
+    expect(can).toHaveBeenLastCalledWith(true);
+    from({ rw: "comment", op: "edit-open", target, html: "hi", id: "x" });
+    expect(open).toHaveBeenCalledWith({ target, html: "hi" });
+    expect(pick).not.toHaveBeenCalled();
+    expect(pin).not.toHaveBeenCalled();
+    adapter.editor!.write("ho");
+    expect(win.postMessage).toHaveBeenLastCalledWith({ rw: "comment", op: "edit-html", html: "ho" }, ORIGIN);
+    from({ rw: "comment", op: "pick", target });
+    expect(pick).toHaveBeenCalledTimes(1);
+  });
 });

@@ -42,6 +42,21 @@ describe("an edit as a comment", () => {
     expect(withEdit(empty, { target, before: "a", after: "a" }, "Kim")).toBe(empty);
   });
 
+  it("asks to remove what is typed away, and names a picture where there are no words", () => {
+    expect(editText("Old", "  ")).toBe("Remove this text: “Old”");
+    expect(editText('<img data-picture="0" alt="Logo">', "Us")).toBe("Change “[picture: Logo]” to “Us”\nAs HTML: Us");
+    expect(editText('<img data-picture="0">', "")).toBe("Remove this text: “[picture]”\nAs HTML: ");
+  });
+
+  it("starts a new comment on an element whose edit is resolved", () => {
+    const one = withEdit(empty, { target, before: "a", after: "b" }, "Kim");
+    const resolved = { ...one, comments: one.comments.map((c) => ({ ...c, resolved: true })) };
+    const next = withEdit(resolved, { target, before: "b", after: "c" }, "Kim");
+    expect(next.comments[0]).toEqual(resolved.comments[0]);
+    expect(next.comments[1]).toMatchObject({ resolved: false, text: "Change “b” to “c”" });
+    expect(pageEdits(next).map((e) => e.after)).toEqual(["c"]);
+  });
+
   it("keeps a conversation when its edit is undone, and leaves a resolved one alone", () => {
     const one = withEdit(empty, { target, before: "a", after: "b" }, "Kim");
     const answered = addReply(one, one.comments[0]!.id, "Why?", "Agent").doc;
@@ -145,11 +160,17 @@ describe("the review window in a host's views", () => {
     open("edit", ["edit"]);
     expect(views).toHaveBeenLastCalledWith(["read", "comment", "edit", "source"]);
     expect(last("edit")).toEqual({ op: "edit", on: true });
-    expect(said()).toContain("the website stays as it is");
+    expect(said()).toContain("the website is not changed");
     expect((screen.getByRole("button", { name: "Bold" }) as HTMLButtonElement).disabled).toBe(true);
     receive({ op: "edit-miss" });
     expect(said()).toContain("no text to edit there");
     receive({ op: "edit-open", target, html: "Old words" });
+    expect(said()).toContain("Esc"); // no longer about the click that missed
+    fireEvent.click(screen.getByRole("button", { name: "Link" }));
+    expect((screen.getByRole("button", { name: "Remove link" }) as HTMLButtonElement).disabled).toBe(true);
+    receive({ op: "edited", target, before: "Old words", after: 'Old <a href="/x">words</a>' });
+    expect((screen.getByRole("button", { name: "Remove link" }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Link" }));
     fireEvent.click(screen.getByRole("button", { name: "Bold" }));
     expect(last("format")).toEqual({ op: "format", name: "bold" });
     receive({ op: "edited", target, before: "Old words", after: "New words" });
@@ -170,16 +191,26 @@ describe("the review window in a host's views", () => {
       expect(pane()!.value).toBe("Old words");
       receive({ op: "edited", target, before: "Old words", after: "Old <b>words</b>" });
       expect(pane()!.value).toBe("Old <b>words</b>");
+      expect(screen.queryByRole("button", { name: /comment|resolved|detached/i })).toBeNull(); // their list is not on screen
       pane()!.focus();
+      expect(document.activeElement).toBe(pane());
+      fireEvent.change(pane()!, { target: { value: "New <b>w" } });
+      act(() => void vi.advanceTimersByTime(100));
       fireEvent.change(pane()!, { target: { value: "New <b>wor" } });
       expect(last("edit-html")).toBeUndefined();
       act(() => void vi.advanceTimersByTime(400));
-      expect(last("edit-html")).toEqual({ op: "edit-html", html: "New <b>wor" });
+      expect(sent.filter((m) => m.op === "edit-html")).toEqual([{ op: "edit-html", html: "New <b>wor" }]);
       receive({ op: "edited", target, before: "Old words", after: "New <b>wor</b>" });
       expect(pane()!.value).toBe("New <b>wor"); // as it is being typed
       expect(doc.comments[0]!.target!.edit!.after).toBe("New <b>wor</b>");
+      fireEvent.change(pane()!, { target: { value: "Gone" } });
       receive({ op: "edit-close" });
       expect(pane()!.disabled).toBe(true);
+      receive({ op: "edit-open", target, html: "New" });
+      fireEvent.change(pane()!, { target: { value: "Gone too" } });
+      cleanup();
+      act(() => void vi.advanceTimersByTime(1000));
+      expect(sent.filter((m) => m.op === "edit-html")).toHaveLength(1); // nothing is written to a part no longer open
     } finally {
       vi.useRealTimers();
     }
@@ -190,10 +221,14 @@ describe("the review window in a host's views", () => {
     await act(async () => {}); // the page is ready to be picked in
     fireEvent.click(screen.getAllByRole("button", { name: /comment/i })[0]!);
     expect(last("edit")).toEqual({ op: "edit", on: false });
+    expect(said()).toContain("press Esc to go back to typing");
     fireEvent.keyDown(window, { key: "Escape" });
     expect(last("edit")).toEqual({ op: "edit", on: true });
     show("edit", { readOnly: true });
     expect(last("edit")).toEqual({ op: "edit", on: false });
+    expect(said()).toContain("cannot be changed now");
+    show("source", { readOnly: true });
+    expect(pane()!.placeholder).toContain("cannot be changed now");
   });
 
   it("offers comments only where the page cannot be typed on, and leaves a host without views as it was", () => {
