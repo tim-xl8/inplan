@@ -35,6 +35,8 @@ export interface ReviewViewProps {
   view?: ViewMode | null;
   /** The views this page can have, for that control. */
   onViews?: (views: ViewMode[]) => void;
+  /** For a host that closes the window: see ViewModeController.onSettle. */
+  onSettle?: (settle: () => Promise<void>) => () => void;
   /** Test seam: supply an adapter instead of building the RadioWright one. */
   createAdapter?: (frame: HTMLIFrameElement) => PageAdapter;
 }
@@ -167,7 +169,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
     (head ?? railRef.current)?.focus();
   }, [doc]);
 
-  const { view, toolbar, source, finish } = usePageEditing({ adapter, view: props.view ?? null, paused: readOnly ? "locked" : mode ? "picking" : null, doc, docRef, author, onChange, onFinishTurn, onViews: props.onViews });
+  const { view, toolbar, source, finish, closing } = usePageEditing({ adapter, view: props.view ?? null, paused: readOnly ? "locked" : mode ? "picking" : null, doc, docRef, author, onChange, onFinishTurn, onViews: props.onViews, onSettle: props.onSettle });
   const reading = view === "read";
   // The comments are not on screen while reading, nor beside the source: no picking, and nothing that acts on their list.
   const commenting = !reading && source === null;
@@ -212,7 +214,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
         </>}
         <span className="ap-review-spacer" />
         {onFinishTurn && !readOnly && (
-          <button className="ap-textbtn" type="button" onClick={finish}>
+          <button className="ap-textbtn" type="button" onClick={finish} disabled={closing} aria-busy={closing}>
             {tr("review.finishTurn")}
           </button>
         )}
