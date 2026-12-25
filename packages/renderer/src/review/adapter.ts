@@ -6,6 +6,7 @@
 // iframe over postMessage; a direct adapter for same-origin pages and files is the desktop's.
 
 import type { WebTarget } from "@inplan/core";
+import { createPageEditor, type PageEditor } from "./pageEditor";
 import type { FoundBy, PagePin } from "./pins";
 
 export interface PageAdapter {
@@ -18,6 +19,8 @@ export interface PageAdapter {
   onStates(cb: (states: Record<string, FoundBy>) => void): () => void;
   /** The page could not be shown (the desktop proxy's error page reports this). Optional: a viewer that cannot fail has none. */
   onError?(cb: (e: PageError) => void): () => void;
+  /** Typing on the page. Optional: an adapter without it has comments only. */
+  editor?: PageEditor;
   /** Settles once the page can take commands. */
   ready: Promise<void>;
   destroy(): void;
@@ -45,11 +48,12 @@ export function createRadioWrightAdapter(frame: HTMLIFrameElement, viewerOrigin:
   let pins: PagePin[] = [];
 
   const send = (msg: Record<string, unknown>) => frame.contentWindow?.postMessage({ rw: "comment", ...msg }, viewerOrigin);
+  const typing = createPageEditor(send);
 
   const onMessage = (e: MessageEvent) => {
     if (e.source !== frame.contentWindow || e.origin !== viewerOrigin) return;
     const m = e.data as { rw?: string; op?: string; target?: WebTarget; id?: string; states?: Record<string, unknown>; code?: unknown; message?: unknown } | null;
-    if (!m || m.rw !== "comment") return;
+    if (!m || m.rw !== "comment" || typing.receive(m as Record<string, unknown>)) return;
     if (m.op === "ready") {
       isReady = true;
       send({ op: "mode", on: mode });
@@ -83,6 +87,7 @@ export function createRadioWrightAdapter(frame: HTMLIFrameElement, viewerOrigin:
       if (isReady) send({ op: "pins", pins });
     },
     focus: (id) => send({ op: "focus", id }),
+    editor: typing.editor,
     onPick: (cb) => sub(picks, cb),
     onCancel: (cb) => sub(cancels, cb),
     onPinClick: (cb) => sub(clicks, cb),

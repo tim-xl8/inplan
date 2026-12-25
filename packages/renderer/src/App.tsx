@@ -3,7 +3,8 @@
 import { canonicalizeComment, isDocComment, isSpanComment, LogEventType, parse, serialize, type Comment, type ParsedDocument, type Question } from "@inplan/core";
 import { Fragment, type MouseEvent as ReactMouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ReviewGate } from "./review/ReviewGate";
-import { hostApi, realHostApi, setApiOverride, type Acceptance, type Api, type Cadence, type ProfileState, type SidePanelSpec, type ViewMode } from "./api";
+import { hostApi, realHostApi, setApiOverride, type Acceptance, type Api, type Cadence, type ProfileState, type SidePanelSpec } from "./api";
+import { useHostView } from "./viewMode";
 import { TURN_MODE, resolveMode, type ModeDescriptor } from "./mode";
 import {
   setAnswer,
@@ -353,13 +354,7 @@ export function App(props: EditorProps = {}): JSX.Element {
   const [onboardSourceEdits, setOnboardSourceEdits] = useState(0);
   const [commentOverlay, setCommentOverlay] = useState(false);
   // The host's own control for what is shown (Api.viewMode); null: this editor's panes.
-  const viewer = hostApi().viewMode ?? null;
-  const [view, setView] = useState<ViewMode | null>(() => viewer?.get() ?? null);
-  useEffect(() => {
-    if (!viewer) return;
-    setView(viewer.get());
-    return viewer.subscribe(() => setView(viewer.get()));
-  }, [viewer]);
+  const view = useHostView();
   const [openBlock, setOpenBlock] = useState<OpenBlock | null>(null);
   const [editRefused, setEditRefused] = useState(false);
   const runOnBlock = useRef<((command: EditCommand) => void) | null>(null);

@@ -10,7 +10,9 @@ import type { ParsedDocument, WebTarget } from "@inplan/core";
 import { USER_AUTHOR } from "../author";
 import { useT } from "../i18n";
 import { addReply, addWebComment, deleteComment, setResolved } from "../docOps";
+import type { ViewMode } from "../api";
 import { createRadioWrightAdapter, type PageAdapter } from "./adapter";
+import { usePageEditing } from "./PageEditing";
 import { agentSuggestsResolve, filterCounts, isDangling, pagePins, visibleThreads, webThreads, type FoundBy, type WebThread } from "./pins";
 
 export interface ReviewViewProps {
@@ -29,6 +31,10 @@ export interface ReviewViewProps {
   onChange(doc: ParsedDocument): void;
   /** Hand the turn to the agent. Absent: no button. */
   onFinishTurn?: () => void;
+  /** What the host's own control shows (Api.viewMode); absent: the page and its comments. */
+  view?: ViewMode | null;
+  /** The views this page can have, for that control. */
+  onViews?: (views: ViewMode[]) => void;
   /** Test seam: supply an adapter instead of building the RadioWright one. */
   createAdapter?: (frame: HTMLIFrameElement) => PageAdapter;
 }
@@ -161,10 +167,15 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
     (head ?? railRef.current)?.focus();
   }, [doc]);
 
+  const { view, toolbar, source } = usePageEditing({ adapter, view: props.view ?? null, paused: readOnly ? "locked" : mode ? "picking" : null, doc, docRef, author, onChange, onViews: props.onViews });
+  const reading = view === "read";
+  // The comments are not on screen while reading, nor beside the source: no picking, and nothing that acts on their list.
+  const commenting = !reading && source === null;
+  useEffect(() => { if (!commenting) setMode(false); }, [commenting]);
   useEffect(() => adapter?.setCommentMode(mode && !readOnly), [adapter, mode, readOnly]);
   // Keyed by content, not identity: the page answers every pin update with its states, and a state
   // update that changed nothing must not send the same pins back (that would loop).
-  const pinsJson = JSON.stringify(pagePins(all, activeId));
+  const pinsJson = JSON.stringify(reading ? [] : pagePins(all, activeId));
   useEffect(() => adapter?.setPins(JSON.parse(pinsJson)), [adapter, pinsJson]);
 
   const addComment = () => {
@@ -186,7 +197,8 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
 
   return (
     <div className="ap-review-window">
-      <div className="ap-review-bar" role="toolbar" aria-label={tr("review.toolbar")}>
+      {!reading && <div className="ap-review-bar" role="toolbar" aria-label={tr("review.toolbar")}>
+        {commenting && <>
         <button className="ap-textbtn" type="button" aria-pressed={mode && canPick} disabled={!canPick} onClick={() => setMode((m) => !m)} aria-describedby={hint ? modeHintId : undefined}>
           {tr("review.commentOnElement")}
         </button>
@@ -197,13 +209,15 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
         <button type="button" className={`ap-chip ap-review-filter${showResolved ? " on" : ""}`} aria-pressed={showResolved} onClick={() => setShowResolved((v) => !v)}>
           {tr("review.showResolved", { n: resolvedShown })}
         </button>
+        </>}
         <span className="ap-review-spacer" />
         {onFinishTurn && !readOnly && (
           <button className="ap-textbtn" type="button" onClick={onFinishTurn}>
             {tr("review.finishTurn")}
           </button>
         )}
-      </div>
+      </div>}
+      {toolbar}
       <div className="ap-review-main">
         <div className="ap-review-page">
           {failure && !viewOnly && (
@@ -243,7 +257,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
             </div>
           )}
         </div>
-        <aside className="ap-review-rail" aria-label={tr("review.rail")} ref={railRef} tabIndex={-1}>
+        {source ?? (!reading && <aside className="ap-review-rail" aria-label={tr("review.rail")} ref={railRef} tabIndex={-1}>
           {draft && (
             <div className="ap-review-card ap-review-draft">
               <div className="ap-review-target" title={fullLabel(draft.target)}>{tr("review.newCommentOn", { target: label(draft.target) })}</div>
@@ -302,7 +316,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
               }}
             />
           ))}
-        </aside>
+        </aside>)}
       </div>
     </div>
   );

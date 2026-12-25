@@ -5,7 +5,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { parse, serialize, createReviewBody, type Comment, type WebTarget } from "@inplan/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { setApiOverride, type Api, type I18nState } from "../src/api";
+import { setApiOverride, type Api, type I18nState, type ViewMode } from "../src/api";
 import { EN } from "../src/i18n";
 import { createMemoryApi } from "../src/memoryApi";
 import { ReviewGate } from "../src/review/ReviewGate";
@@ -289,5 +289,26 @@ describe("ReviewGate", () => {
     await waitFor(() => expect(document.querySelector("iframe")?.getAttribute("src")).toContain("new.html"));
     await act(async () => complete({ url: "http://localhost:8000/old.html" }));
     expect(document.querySelector("iframe")?.getAttribute("src")).toContain("new.html");
+  });
+
+  it("shows what a host's own control asks for, and tells it what the page can have", async () => {
+    let view: ViewMode = "read";
+    const subs = new Set<() => void>();
+    const offer = vi.fn();
+    open(reviewText(), "/w/reviews/a.review.html", (api) => {
+      api.viewMode = { get: () => view, subscribe: (cb) => { subs.add(cb); return () => subs.delete(cb); }, offer };
+    });
+    await waitFor(() => expect(document.querySelector("iframe")).toBeTruthy());
+    expect(document.querySelector(".ap-review-rail")).toBeNull();
+    expect(offer).toHaveBeenLastCalledWith(["read", "comment"]); // a page framed as is cannot be typed on
+    act(() => { view = "comment"; subs.forEach((cb) => cb()); });
+    expect(document.querySelector(".ap-review-rail")).toBeTruthy();
+    cleanup();
+    expect(subs.size).toBe(0);
+  });
+
+  it("does not need a host that listens to what the page can have", async () => {
+    open(reviewText(), "/w/reviews/a.review.html", (api) => { api.viewMode = { get: () => "comment", subscribe: () => () => {} }; });
+    await waitFor(() => expect(document.querySelector(".ap-review-rail")).toBeTruthy());
   });
 });
