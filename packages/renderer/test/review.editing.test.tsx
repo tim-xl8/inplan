@@ -299,6 +299,29 @@ describe("the review window in a host's views", () => {
     }
   });
 
+  it("waits for the last text also when another view or a pick has just ended the typing", async () => {
+    open("edit", ["edit"]);
+    await act(async () => {});
+    receive({ op: "edit-open", target, html: "Old words" });
+    show("comment");
+    expect(last("edit")).toEqual({ op: "edit", on: false });
+    fireEvent.click(screen.getByRole("button", { name: /finish/i }));
+    expect(finished).not.toHaveBeenCalled();
+    receive({ op: "edited", target, before: "Old words", after: "New words" });
+    receive({ op: "edit-close" });
+    expect(finished.mock.calls).toEqual([[["Change “Old words” to “New words”"]]]);
+  });
+
+  it("does not leave a host waiting when the window goes first", async () => {
+    open("edit", ["edit"]);
+    receive({ op: "edit-open", target, html: "Old words" });
+    let done = false;
+    act(() => { void settling().then(() => { done = true; }); });
+    cleanup();
+    await act(async () => {});
+    expect(done).toBe(true);
+  });
+
   it("tells a host that closes it once all that was typed is in the document", async () => {
     open("edit", ["edit"]);
     const done = vi.fn();
