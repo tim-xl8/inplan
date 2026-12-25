@@ -297,6 +297,16 @@ export interface NewDocController {
   append?(path: string, body: string, comments: Comment[]): Promise<{ linkTarget: string } | null>;
 }
 
+/** What the reader can do to the document. "read": the page alone. "comment": the page and its comments.
+ *  "edit": the page can be typed on, with its comments. "source": the page typed on beside its Markdown. */
+export type ViewMode = "read" | "comment" | "edit" | "source";
+
+/** A host that has its own control for the {@link ViewMode} (AgentPool's file panel). `get()` is called on render. */
+export interface ViewModeController {
+  get(): ViewMode;
+  subscribe(cb: () => void): () => void;
+}
+
 export interface Api {
   /** Load the document this window was opened with. */
   load(): Promise<DocPayload>;
@@ -396,6 +406,9 @@ export interface Api {
   /** Identity + presence for the shared `<ProfileMenu>`, when the host wires one
    *  (web/cloud, and the signed-in desktop app). Absent on tests / single-writer. */
   profile?: ProfileController | null;
+  /** The host's own control for what is shown and editable. It takes the place of the pane buttons, and makes the
+   *  rendered page itself editable in "edit" and "source". Absent ⇒ the editor's own panes, page not editable. */
+  viewMode?: ViewModeController | null;
   /** Localization seam, when the host wires one (web for everyone; paid desktop).
    *  Absent ⇒ the editor runs in its built-in English. */
   i18n?: I18nController | null;

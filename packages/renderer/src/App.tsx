@@ -3,7 +3,7 @@
 import { canonicalizeComment, isDocComment, isSpanComment, LogEventType, parse, serialize, type Comment, type ParsedDocument, type Question } from "@inplan/core";
 import { Fragment, type MouseEvent as ReactMouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ReviewGate } from "./review/ReviewGate";
-import { hostApi, realHostApi, setApiOverride, type Acceptance, type Api, type Cadence, type ProfileState, type SidePanelSpec } from "./api";
+import { hostApi, realHostApi, setApiOverride, type Acceptance, type Api, type Cadence, type ProfileState, type SidePanelSpec, type ViewMode } from "./api";
 import { TURN_MODE, resolveMode, type ModeDescriptor } from "./mode";
 import {
   setAnswer,
@@ -28,6 +28,7 @@ import { anchorIdsIn, remapComments, rewriteAnchors, threadsFor, type ClipboardP
 import { moveDocTitle, slugifyFilename } from "./newDoc";
 import { NewDocModal } from "./NewDocModal";
 import { renderMarkdown } from "./markdown";
+import { RenderedMarkdown, RenderedToolbar, type EditCommand } from "./RenderedMarkdown";
 import { isInternalDocLink, resolveDocPath } from "./links";
 import { ComposerPopover } from "./ComposerPopover";
 import { useMentionAutocomplete, resetMentionRoster } from "./mentionAutocomplete";
@@ -351,6 +352,20 @@ export function App(props: EditorProps = {}): JSX.Element {
   // bumped while `props.onboarding` is set, so normal editing pays nothing for it.
   const [onboardSourceEdits, setOnboardSourceEdits] = useState(0);
   const [commentOverlay, setCommentOverlay] = useState(false);
+  // The host's own control for what is shown (Api.viewMode); null: this editor's panes.
+  const viewer = hostApi().viewMode ?? null;
+  const [view, setView] = useState<ViewMode | null>(() => viewer?.get() ?? null);
+  useEffect(() => {
+    if (!viewer) return;
+    setView(viewer.get());
+    return viewer.subscribe(() => setView(viewer.get()));
+  }, [viewer]);
+  const [blockOpen, setBlockOpen] = useState(false);
+  const runOnBlock = useRef<((command: EditCommand) => void) | null>(null);
+  const onBlockCommand = useCallback((run: (command: EditCommand) => void) => {
+    runOnBlock.current = run;
+    return () => { runOnBlock.current = null; };
+  }, []);
   const [rightTab, setRightTab] = useState<"comments" | "source">(() => (readLayout().rightTab === "source" ? "source" : "comments"));
   const [srcW, setSrcW] = useState(() => { const w = readLayout().srcW; return typeof w === "number" ? Math.min(900, Math.max(220, w)) : 380; }); // source pane width (px) — drag-resizable
   const [cmtW, setCmtW] = useState(() => { const w = readLayout().cmtW; return typeof w === "number" ? Math.min(900, Math.max(220, w)) : 380; }); // comments pane width (px) — drag-resizable
@@ -464,7 +479,7 @@ export function App(props: EditorProps = {}): JSX.Element {
   const docLinkRef = useRef<string>(""); // shareable address for this doc (host-supplied, else the path)
   const commentLinkParamRef = useRef<string>(""); // query param the host resolves to a comment ("" = no per-comment links)
   const railRef = useRef<HTMLElement>(null);
-  const overlayComments = panes === 1 && commentOverlay;
+  const overlayComments = !view && panes === 1 && commentOverlay;
   useEffect(() => {
     if (panes !== 1) setCommentOverlay(false);
     if (!overlayComments) return;
@@ -1125,6 +1140,18 @@ export function App(props: EditorProps = {}): JSX.Element {
     binding.setText(serialize(d));
     return true;
   }, []);
+  // An edit made on the rendered page: one step of undo for each block opened.
+  const onPageEdit = useCallback((body: string, first: boolean) => {
+    const cur = docRef.current;
+    if (first) {
+      history.current.push(cur);
+      if (history.current.length > 200) history.current.shift();
+      future.current = [];
+    }
+    setDoc((d) => ({ ...d, body }));
+    if (syncExternalDoc({ ...cur, body }, cur.comments, cur.body)) setDirty(false);
+    else setDirty(serialize({ ...cur, body }) !== savedRef.current);
+  }, [syncExternalDoc]);
   const undo = useCallback(() => {
     const prev = history.current.pop();
     if (!prev) {
@@ -1163,7 +1190,7 @@ export function App(props: EditorProps = {}): JSX.Element {
       // A read-only (deactivated) doc can't be edited or commented on — block the mutating shortcuts
       // (undo/redo, add-comment, save) that would otherwise bypass the disabled buttons. Find (⌘F) and
       // Escape still work so the doc stays viewable/searchable.
-      if (readOnly && (e.metaKey || e.ctrlKey) && !e.altKey && ["z", "Z", "/", "s", "S"].includes(e.key)) {
+      if ((readOnly || view === "read") && (e.metaKey || e.ctrlKey) && !e.altKey && ["z", "Z", "/", "s", "S"].includes(e.key)) {
         e.preventDefault();
         return;
       }
@@ -1171,7 +1198,7 @@ export function App(props: EditorProps = {}): JSX.Element {
         // While the source editor OR the inline proposal-edit textarea is focused, let the native
         // field handle typing undo.
         const active = document.activeElement as HTMLElement | null;
-        if (active?.closest(".ap-source") || active?.closest(".ap-ihunk-edit-ta")) return;
+        if (active?.closest(".ap-source") || active?.closest(".ap-ihunk-edit-ta") || active?.closest(".ap-rendered [contenteditable]")) return;
         e.preventDefault();
         // While a review is open the doc isn't mutated yet — undo/redo step through the review's own
         // timeline (accept/reject toggles + hunk edits), not the document history.
@@ -1209,7 +1236,7 @@ export function App(props: EditorProps = {}): JSX.Element {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [composer, findOpen, proposal, reviewOpen, undo, redo, readOnly]);
+  }, [composer, findOpen, proposal, reviewOpen, undo, redo, readOnly, view]);
 
   // The agent holds the turn — this is the lock that offers "take back control".
   //
@@ -1224,7 +1251,8 @@ export function App(props: EditorProps = {}): JSX.Element {
   // Any reason editing is blocked: the agent's turn, OR a host-declared read-only doc. Used to gate
   // all mutation (body edits, comments, accept/apply, finish turn). Read-only is NOT agent-turn, so
   // it must not surface the take-back affordance (see canTakeBack below).
-  const editingLocked = agentLocked || readOnly;
+  const editingLocked = agentLocked || readOnly || view === "read";
+  const pageEditable = !editingLocked && (view === "edit" || view === "source");
 
   // Stuck-lock escape: while the editor is locked (the agent holds the turn), the
   // status bar reveals a "take back control" button on hover over "Agent is
@@ -2347,8 +2375,14 @@ export function App(props: EditorProps = {}): JSX.Element {
   // every navigation that changes it also changes `doc.body` in the same update — that's
   // already a listed dep, so this still recomputes exactly when the doc path does.
   const previewHtml = useMemo(
-    () => renderMarkdown(doc.body, (id) => showResolvedOrphaned || !resolvedIds.has(id), docPathRef.current),
-    [doc.body, resolvedIds, showResolvedOrphaned],
+    () => renderMarkdown(
+      doc.body,
+      // A page to read has no marks on it; one to type on has them all, or an edit would lose a hidden one.
+      (id) => (view === "read" ? false : pageEditable || showResolvedOrphaned || !resolvedIds.has(id)),
+      docPathRef.current,
+      pageEditable,
+    ),
+    [doc.body, resolvedIds, showResolvedOrphaned, view, pageEditable],
   );
 
   // Highlight find matches via the CSS Custom Highlight API (non-destructive
@@ -2408,8 +2442,8 @@ export function App(props: EditorProps = {}): JSX.Element {
 
   // 1 pane = preview only; 2 panes = preview + one of {source, comments} (tabbed);
   // 3 panes = preview + source + comments.
-  const showSource = panes === 3 || (panes === 2 && rightTab === "source");
-  const showComments = overlayComments || panes === 3 || (panes === 2 && rightTab === "comments");
+  const showSource = view ? view === "source" : panes === 3 || (panes === 2 && rightTab === "source");
+  const showComments = view ? view === "comment" || view === "edit" : overlayComments || panes === 3 || (panes === 2 && rightTab === "comments");
 
   // Prev/Next-thread navigation in the comments rail head: step focus through the
   // visible threads in order, disabling at the first/last. `focused` may hold a reply
@@ -2441,8 +2475,9 @@ export function App(props: EditorProps = {}): JSX.Element {
   const activePanel = sidePanels.find((p) => p.id === openPanel) ?? null;
 
   return (
-    <div className="ap-app">
-      <TopBar
+    <div className="ap-app" data-view={view ?? undefined}>
+      {view !== "read" && <TopBar
+        hostView={view !== null}
         cadence={cadence}
         modes={modes}
         acceptance={acceptance}
@@ -2485,13 +2520,14 @@ export function App(props: EditorProps = {}): JSX.Element {
             ? { canBack: navState.canBack, canForward: navState.canForward, onBack: () => navigateGuarded(() => void hostApi().navigate?.("back")), onForward: () => navigateGuarded(() => void hostApi().navigate?.("forward")) }
             : undefined
         }
-      />
+      />}
 
       {findOpen && (
         <FindReplaceBar
           doc={doc}
           seed={findSeed}
           onApply={apply}
+          findOnly={view !== null && !pageEditable}
           onClose={() => setFindOpen(false)}
           onNavigate={navigateMatch}
           onQuery={reportFind}
@@ -2747,6 +2783,7 @@ export function App(props: EditorProps = {}): JSX.Element {
         />
       )}
 
+      {(view === "edit" || view === "source") && <RenderedToolbar open={blockOpen && pageEditable} run={(command) => runOnBlock.current?.(command)} />}
       <div className="ap-main" style={{ zoom }}>
         {/* Host-injected side panels (e.g. the cloud TOC + version History): folded by default — a
             stack of small "bump" handles on the preview's top-left, one per panel; clicking one
@@ -2811,11 +2848,16 @@ export function App(props: EditorProps = {}): JSX.Element {
           {proposal && reviewOpen ? (
             <DiffPreview segs={editedSegs} accepted={accepted} focused={reviewCursor} onToggle={toggleHunk} onEdit={startEditHunk} editingHunk={editingHunk} editDraft={editDraft} onEditDraft={setEditDraft} onEditSave={saveEditHunk} onEditCancel={cancelEditHunk} />
           ) : (
-          <div
-            className="ap-rendered"
-            tabIndex={-1}
-            dangerouslySetInnerHTML={{ __html: previewHtml }}
-            onPaste={onPreviewPasteImage}
+          <RenderedMarkdown
+            html={previewHtml}
+            body={doc.body}
+            editable={pageEditable}
+            onBody={onPageEdit}
+            onRefused={() => setStatus(t("msg.editInSource"))}
+            onLine={syncToLine}
+            onOpen={setBlockOpen}
+            onCommand={onBlockCommand}
+            onPaste={view && !pageEditable ? undefined : onPreviewPasteImage}
             onClick={(e) => {
               const target = e.target as HTMLElement;
               // A comment anchor is resolved by its data-cmt attribute, not by tag: a PARAGRAPH
@@ -2826,7 +2868,7 @@ export function App(props: EditorProps = {}): JSX.Element {
               const anchor = target.closest("[data-cmt]");
               if (anchor) {
                 e.preventDefault();
-                if (panes === 1) setCommentOverlay(true);
+                if (!view && panes === 1) setCommentOverlay(true);
                 focusComment(anchor.getAttribute("data-cmt")!, true); // clicked in the preview — don't re-scroll the preview
                 return;
               }
@@ -2852,7 +2894,7 @@ export function App(props: EditorProps = {}): JSX.Element {
           <>
             <VSplitter width={srcW} setWidth={setSrcW} />
           <section className="ap-pane" style={{ width: srcW }} data-onboard="source">
-            {panes === 2 && <PaneTabs tab={rightTab} onTab={setRightTab} />}
+            {!view && panes === 2 && <PaneTabs tab={rightTab} onTab={setRightTab} />}
             {proposal && reviewOpen ? (
               <DiffSource segs={editedSegs} accepted={accepted} focused={reviewCursor} onToggle={toggleHunk} />
             ) : (
@@ -2900,7 +2942,7 @@ export function App(props: EditorProps = {}): JSX.Element {
             {!overlayComments && <VSplitter width={cmtW} setWidth={setCmtW} />}
           <section className={`ap-pane ap-rail${overlayComments ? " ap-rail--overlay" : ""}`} ref={railRef} style={{ width: cmtW }} data-onboard="comments">
             {overlayComments && <VSplitter width={cmtW} setWidth={setCmtW} overlay />}
-            {panes === 2 && <PaneTabs tab={rightTab} onTab={setRightTab} />}
+            {!view && panes === 2 && <PaneTabs tab={rightTab} onTab={setRightTab} />}
             <div className="ap-rail-scroll">
             <div className="ap-rail-head">
               <strong>{t("rail.comments")}</strong>
@@ -2968,7 +3010,7 @@ export function App(props: EditorProps = {}): JSX.Element {
         )}
       </div>
 
-      <StatusBar
+      {view !== "read" && <StatusBar
         modeLabelKey={mode.labelKey}
         status={status}
         dirty={dirty && serialize(doc) !== checkpoint}
@@ -2976,8 +3018,8 @@ export function App(props: EditorProps = {}): JSX.Element {
         messages={agentMessages}
         canTakeBack={agentLocked}
         onTakeBack={takeBackControl}
-        comments={panes === 1 && ordered.length > 0 ? { count: visible.length, open: overlayComments, onToggle: () => setCommentOverlay((v) => !v) } : undefined}
-      />
+        comments={!view && panes === 1 && ordered.length > 0 ? { count: visible.length, open: overlayComments, onToggle: () => setCommentOverlay((v) => !v) } : undefined}
+      />}
     </div>
   );
 }
@@ -3123,6 +3165,8 @@ function useProfile(): ProfileState | null {
 }
 
 function TopBar(props: {
+  /** The host has its own control for the panes and its own Save (Api.viewMode). */
+  hostView: boolean;
   cadence: Cadence;
   modes: ModeDescriptor[];
   acceptance: Acceptance;
@@ -3193,7 +3237,7 @@ function TopBar(props: {
           ))}
         </div>
       )}
-      <div className="ap-seg" role="group" aria-label="panes" data-onboard="panes">
+      {!props.hostView && <div className="ap-seg" role="group" aria-label="panes" data-onboard="panes">
         {([1, 2, 3] as const).map((n) => (
           <button
             key={n}
@@ -3204,7 +3248,7 @@ function TopBar(props: {
             <PaneIcon n={n} />
           </button>
         ))}
-      </div>
+      </div>}
       <div className="ap-seg" role="group" aria-label="zoom">
         <button title={t("topbar.zoomOut")} aria-label={t("topbar.zoomOut")} onClick={() => props.onZoom(-1)}>
           <IconZoomOut />
@@ -3253,10 +3297,10 @@ function TopBar(props: {
         </button>
       </div>
       <div className="ap-iconrow" role="group" aria-label="save and turn">
-        <button className="ap-iconbtn" onClick={props.onSave} disabled={props.locked} title={props.dirty ? t("topbar.saveUnsaved") : t("topbar.save")} aria-label={t("topbar.save")}>
+        {!props.hostView && <button className="ap-iconbtn" onClick={props.onSave} disabled={props.locked} title={props.dirty ? t("topbar.saveUnsaved") : t("topbar.save")} aria-label={t("topbar.save")}>
           <IconSave />
           {props.dirty && <span className="ap-dirty" aria-hidden="true" />}
-        </button>
+        </button>}
         {resolveMode(cadence, props.modes).showFinishTurn && (
           <button
             className="ap-iconbtn"
@@ -3310,6 +3354,7 @@ function FindReplaceBar({
   doc,
   seed,
   onApply,
+  findOnly = false,
   onClose,
   onNavigate,
   onQuery,
@@ -3317,6 +3362,8 @@ function FindReplaceBar({
   doc: ParsedDocument;
   seed?: string;
   onApply: (next: ParsedDocument, action?: { type: string; payload?: unknown }) => void;
+  /** The text cannot be changed here (a host's "comment" and "read" views). */
+  findOnly?: boolean;
   onClose: () => void;
   onNavigate: (m: FindMatch) => void;
   onQuery: (opts: { query: string; ci: boolean; inPreview: boolean; inEditor: boolean; inComments: boolean }) => void;
@@ -3396,9 +3443,9 @@ function FindReplaceBar({
 
   return (
     <div className="ap-find">
-      <label className="ap-find-mode" title={t("find.toggleReplace")}>
+      {!findOnly && <label className="ap-find-mode" title={t("find.toggleReplace")}>
         <input type="checkbox" checked={replaceMode} onChange={(e) => setReplaceMode(e.target.checked)} /> {t("find.replace")}
-      </label>
+      </label>}
       <input
         id="ap-find-input"
         placeholder={t("find.findPlaceholder")}
@@ -3415,7 +3462,7 @@ function FindReplaceBar({
         }}
         autoFocus
       />
-      {replaceMode && <input placeholder={t("find.replacePlaceholder")} value={replace} onChange={(e) => setReplace(e.target.value)} />}
+      {replaceMode && !findOnly && <input placeholder={t("find.replacePlaceholder")} value={replace} onChange={(e) => setReplace(e.target.value)} />}
       <span className="ap-find-scope">
         <label title={t("find.searchPreview")}>
           <input
@@ -3447,7 +3494,7 @@ function FindReplaceBar({
         </label>
       </span>
       <span className="ap-muted">{n ? `${Math.min(idx + 1, n)}/${n}` : "0/0"}</span>
-      {replaceMode ? (
+      {replaceMode && !findOnly ? (
         <>
           <button onClick={() => replaceCurrent(-1)} disabled={!n}>
             {t("find.replacePrev")}

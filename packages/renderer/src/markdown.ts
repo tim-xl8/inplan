@@ -122,6 +122,18 @@ for (const name of BLOCK_RULES) {
     return orig ? orig(tokens, idx, options, env, self) : self.renderToken(tokens, idx, options);
   };
 }
+// A tight list item's text stands bare in its <li>, next to any nested list. A page that is typed on needs it apart
+// from those, so there the paragraph markdown-it hides becomes a <span>.
+type EditEnv = { editable?: boolean };
+const paragraphOpen = md.renderer.rules.paragraph_open!;
+md.renderer.rules.paragraph_open = (tokens, idx, options, env, self) => {
+  const tok = tokens[idx]!;
+  if (!tok.hidden || !tok.map || !(env as EditEnv).editable) return paragraphOpen(tokens, idx, options, env, self);
+  return `<span data-md="item" data-line="${tok.map[0]}" data-end-line="${tok.map[1] - 1}">`;
+};
+md.renderer.rules.paragraph_close = (tokens, idx, options, env, self) =>
+  tokens[idx]!.hidden && (env as EditEnv).editable ? "</span>" : self.renderToken(tokens, idx, options);
+
 // A comment anchor written INSIDE a code block. CommonMark treats a fence's (or an indented
 // block's) content as LITERAL TEXT, so `[label](#cmt-id)` there is not a link at all: markdown-it
 // hands the renderer the raw characters and the default rule escapes them straight into the
@@ -203,7 +215,18 @@ for (const name of ["fence", "code_block"]) {
  * off). When omitted, all anchors render as links.
  * `docPath`, when it's the current doc's real absolute filesystem path (desktop only), lets a
  * relative image src (e.g. a pasted/picked image) resolve to a loadable `file://` URL.
+ * `editable` gives the text of a tight list item an element of its own (see below).
  */
-export function renderMarkdown(body: string, showAnchor?: (id: string) => boolean, docPath?: string): string {
-  return md.render(body, { showAnchor, docPath });
+export function renderMarkdown(body: string, showAnchor?: (id: string) => boolean, docPath?: string, editable = false): string {
+  return md.render(body, { showAnchor, docPath, editable });
+}
+
+/** The body's block tokens, for finding where a rendered block stands in the source (renderedEdit.ts). */
+export function parseTokens(body: string): ReturnType<MarkdownIt["parse"]> {
+  return md.parse(body, {});
+}
+
+/** One block's text rendered by itself, with none of the block around it. */
+export function renderInlineMarkdown(text: string): string {
+  return md.renderInline(text, {});
 }
