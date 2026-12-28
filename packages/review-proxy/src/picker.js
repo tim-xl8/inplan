@@ -119,6 +119,13 @@
     return points.map(({ x, y }) => ({ x: fr.left + (ox + x) * kx, y: fr.top + (oy + y) * ky }));
   }
 
+  /** The other way: a point of the document around a frame, in the frame's own viewport. */
+  function intoFrame({ x, y }, fe) {
+    const [o, right, down] = outOfFrame([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }], fe);
+    const a = right.x - o.x, b = right.y - o.y, c = down.x - o.x, d = down.y - o.y, det = a * d - b * c;
+    return det ? { x: (d * (x - o.x) - c * (y - o.y)) / det, y: (a * (y - o.y) - b * (x - o.x)) / det } : { x: NaN, y: NaN };
+  }
+
   /** Where `el` is in the top frame's viewport, seen or not, adding the offsets of the iframes it sits in. */
   function placeOf(el, top) {
     let points = targetBounds(el);
@@ -437,7 +444,7 @@
   function resolveTarget(doc, t, rewritten = false) {
     const steps = selectorSteps(t.selector);
     const bySelector = query(doc, steps, t.text);
-    if (bySelector && (!rewritten || !t.text || textOf(bySelector) === t.text || (NAMED.test(steps.at(-1)) && bySelector.localName === t.tag))) return { how: 'selector', el: bySelector };
+    if (bySelector && (!rewritten || !t.text || textOf(bySelector) === t.text || (steps.every(s => NAMED.test(s)) && bySelector.localName === t.tag))) return { how: 'selector', el: bySelector };
     // Text lookup covers the light DOM only; a target inside a shadow root is found by its selector or not at all.
     if (t.text && steps.length === 1) {
       try {
@@ -644,7 +651,8 @@
    * `env`: where it draws and what it works on.
    *   into       the element <inplan-pins> is put into
    *   top        the topmost page's frame (see above)
-   *   view()     where that page's viewport is in the drawing: { x, y, k, w, h }, k how much it is scaled
+   *   view()     where that page's viewport is in the drawing: { x, y, k, w, h }, k how much it is scaled, w and h the size
+   *              of the part of the drawing that can be seen; that begins at { left, top }, or at 0, 0 without them
    *   post(msg)  tell the host
    *   resolve(targets) -> [{ how, el }], as resolveTarget finds them
    *   takeFocus() have the keyboard here
@@ -652,7 +660,7 @@
    *   miss()     nothing to pick was clicked
    *   read(el, build) -> build(el), or of what stands for it (an edit shown over the page has copies)
    *   about(target)  add to a pick what the page knows of itself
-   *   still      videos do not play here, so there is no moment to name
+   *   still      videos do not play here, so there is no moment to name, and no picture of it
    *   keys       a window around the pages that has keys for the picker too
    *   schedule() call refresh() soon
    *
@@ -686,7 +694,8 @@
     let hovered = null, up = 0, raw = null;
     /** The image, graphic or video there (hovered is it too). */
     let media = null;
-    /** The document it is in, where the circle is, and where the mouse is: they differ while a size is set on the label. */
+    /** The document it is in, and in that where the circle is and where the mouse is: they differ while a size is set on the
+     *  label. */
     let here = null, pointer = null, mouse = null;
     /** Alt is held: the exact element, not the control or the picture it is in. */
     let alt = false;
@@ -696,7 +705,7 @@
     /** A focus for a target that is not there yet: tried again at each draw, without asking for more of them. */
     let pendingFocus = null;
     const badges = new Map();
-    /** The documents of the page, each with its sheet for picking once it has had one (dress). */
+    /** The documents of the page: what attach was given, and the sheet for picking once it has had one (dress). */
     const docs = new Map();
     let size = 3;
     try { const kept = SIZES.indexOf(Number(localStorage.getItem(SIZE_KEY))); if (kept >= 0) size = kept; } catch { /* an opaque page has no storage */ }
@@ -759,10 +768,10 @@
       whole.hidden = false;
       const label = `Whole ${MEDIA[media.localName]}`;
       if (wholeButton.textContent !== label) wholeButton.textContent = label;
-      const v = env.view(), r = placeOf(media, top), y = r.y * v.k, bottom = (r.y + r.h) * v.k;
-      whole.style.left = `${v.x + Math.max(r.x * v.k, 0)}px`;
+      const v = env.view(), r = placeOf(media, top), y = v.y + r.y * v.k, bottom = y + r.h * v.k, first = v.top ?? 0;
+      whole.style.left = `${Math.max(v.x + r.x * v.k, v.left ?? 0)}px`;
       // Beside it where there is room: inside, what is under the label cannot be circled.
-      whole.style.top = `${v.y + (y >= 28 ? y - 28 : bottom + 28 <= v.h ? bottom : Math.max(y, 0))}px`;
+      whole.style.top = `${y - 28 >= first ? y - 28 : bottom + 28 <= first + v.h ? bottom : Math.max(y, first)}px`;
       smaller.setAttribute('aria-disabled', String(size === 0));
       larger.setAttribute('aria-disabled', String(size === SIZES.length - 1));
     };
@@ -785,27 +794,45 @@
       showPart();
     };
     const setAlt = v => { if (v === alt) return; alt = v; if (on && !busy && raw?.isConnected) hoverAt(raw); };
-    /** The page moved under a pointer that did not. */
+    /** Where the mouse is in the topmost page's viewport. */
+    let spot = null;
+    const moveTo = (d, e) => {
+      here = d;
+      mouse = { x: e.clientX, y: e.clientY };
+      spot = mouse;
+      for (let win = d.doc.defaultView; win && win !== top.contentWindow && win.frameElement && win.frameElement !== top; win = win.frameElement.ownerDocument.defaultView) [spot] = outOfFrame([spot], win.frameElement);
+    };
+    /** The page, or one around it, moved under a pointer that did not: what is there now, whatever document it is in. */
     const again = () => {
-      if (!on || busy || !mouse || !here?.doc.defaultView) return;
-      const under = here.doc.elementFromPoint(mouse.x, mouse.y);
-      if (under && under !== host) { pointer = mouse; hoverAt(here.nearest(under)); }
+      if (!on || busy || !mouse || !spot) return;
+      let doc = top.contentWindow?.document, at = spot, under = null;
+      while (docs.has(doc)) {
+        under = doc.elementFromPoint(at.x, at.y);
+        for (let e = under; e?.shadowRoot && e !== host; ) { e = e.shadowRoot.elementFromPoint(at.x, at.y); if (!e || e === under) break; under = e; }
+        if (!docs.has(under?.contentDocument)) break;
+        at = intoFrame(at, under);
+        doc = under.contentDocument;
+      }
+      if (!under || under === host || !docs.has(doc)) return;
+      here = docs.get(doc).d;
+      pointer = mouse = at;
+      hoverAt(here.nearest(under));
     };
 
     /** What a page looks like while picking: the pointer says so, and videos are without a browser's own controls. Those
      *  take a press for themselves, and where they cannot be used (no scripts, no file) nobody hears of it. */
     const dress = doc => {
-      const sheets = doc.adoptedStyleSheets ?? [], mine = docs.get(doc);
+      const sheets = doc.adoptedStyleSheets ?? [], mine = docs.get(doc).sheet;
       if (on === sheets.includes(mine)) return;
       if (!on) { doc.adoptedStyleSheets = sheets.filter(s => s !== mine); return; }
       const sheet = mine ?? new doc.defaultView.CSSStyleSheet();
-      if (!mine) { sheet.replaceSync(PICKING_CSS); docs.set(doc, sheet); }
+      if (!mine) { sheet.replaceSync(PICKING_CSS); docs.get(doc).sheet = sheet; }
       doc.adoptedStyleSheets = [...sheets, sheet];
     };
     function setMode(v) {
       if (!v) { picks++; busy = false; }
       on = v;
-      hovered = raw = media = pointer = mouse = null;
+      hovered = raw = media = pointer = mouse = spot = null;
       up = 0;
       alt = false;
       outline.hidden = clip.hidden = whole.hidden = true;
@@ -826,8 +853,10 @@
     // Pictures by what they show, so the comment made of a pick has its own at once (a video has moved on by then).
     let thumbs = {}, sent = {};
     const thumbKey = t => [t.f, t.selector, t.part && [t.part.x, t.part.y, t.part.w, t.part.h].join(), t.at].join('|');
+    /** Whether there is a picture to make: of a part or the whole, and not of a video that does not play here. */
+    const pictured = (target, el) => !!(target.part || target.whole) && !!mediaOf(el) && !(env.still && el.localName === 'video');
     function pick(target, el) {
-      if (!(target.part || target.whole) || !mediaOf(el)) { env.post({ op: 'pick', target }); return; }
+      if (!pictured(target, el)) { env.post({ op: 'pick', target }); return; }
       // Still picking while its picture is made, so nothing reaches the page; but one pick, and nothing more to see.
       const mine = ++picks;
       busy = true;
@@ -840,7 +869,7 @@
       });
     }
     function sendThumb(p, el) {
-      if (!(p.target.part || p.target.whole) || !mediaOf(el)) return;
+      if (!pictured(p.target, el)) return;
       const key = thumbKey(p.target);
       if (sent[p.id] === key) return;
       if (!(key in thumbs)) {
@@ -881,19 +910,20 @@
           rings.push(over);
           // Its number is on its upper right, not over what is circled.
           const x = Math.max(at.x, Math.min(at.x + at.w, b.x + (part.x + part.w * 0.854) * b.w)), y = Math.max(at.y, Math.min(at.y + at.h, b.y + (part.y + part.h * 0.146) * b.h));
-          visible.push({ p, el: p, x: x * v.k, y: y * v.k });
+          visible.push({ p, el: p, x: v.x + x * v.k, y: v.y + y * v.k });
           perElement.set(p, 1);
           return;
         }
-        visible.push({ p, el: r.el, x: at.anchor.x * v.k, y: at.anchor.y * v.k });
+        visible.push({ p, el: r.el, x: v.x + at.anchor.x * v.k, y: v.y + at.anchor.y * v.k });
         perElement.set(r.el, (perElement.get(r.el) ?? 0) + 1);
       });
       for (const old of pinLayer.querySelectorAll('.clip')) old.remove();
       pinLayer.prepend(...rings);
       const nextSlot = new Map();
       // A 24px pin plus 4px for its focus ring on either side. Shift groups together rather than stacking them at the edge.
-      const inset = 16, gap = 32, right = Math.max(inset, v.w - inset), bottom = Math.max(inset, v.h - inset);
-      const columns = Math.floor((right - inset) / gap) + 1, rows = Math.floor((bottom - inset) / gap) + 1;
+      const inset = 16, gap = 32, left = (v.left ?? 0) + inset, first = (v.top ?? 0) + inset;
+      const right = Math.max(left, left + v.w - 2 * inset), bottom = Math.max(first, first + v.h - 2 * inset);
+      const columns = Math.floor((right - left) / gap) + 1, rows = Math.floor((bottom - first) / gap) + 1;
       for (const { p, el, x, y } of visible) {
         const slot = nextSlot.get(el) ?? 0, count = perElement.get(el);
         nextSlot.set(el, slot + 1);
@@ -911,8 +941,8 @@
         badge.className = p.active ? 'pin active' : 'pin';
         badge.textContent = String(p.n);
         badge.setAttribute('aria-label', `Comment ${p.n}`);
-        badge.style.left = `${v.x + Math.max(inset, Math.min(x, right - groupWidth)) + slot % columns * gap}px`;
-        badge.style.top = `${v.y + Math.max(inset, Math.min(y, bottom - groupHeight)) + Math.min(Math.floor(slot / columns), rows - 1) * gap}px`;
+        badge.style.left = `${Math.max(left, Math.min(x, right - groupWidth)) + slot % columns * gap}px`;
+        badge.style.top = `${Math.max(first, Math.min(y, bottom - groupHeight)) + Math.min(Math.floor(slot / columns), rows - 1) * gap}px`;
         if (badge.parentNode !== pinLayer) pinLayer.append(badge);
       }
       for (const [id, badge] of badges) if (!seen.has(id)) { badge.remove(); badges.delete(id); }
@@ -951,15 +981,14 @@
 
     function attach(d) {
       const { doc } = d;
-      docs.set(doc, null);
+      docs.set(doc, { d, sheet: null });
       dress(doc);
       const listen = (type, fn) => doc.addEventListener(type, fn, true);
       const swallow = e => { e.preventDefault(); e.stopImmediatePropagation(); };
       const hitOf = e => d.nearest(e.composedPath()[0] ?? e.target);
       listen('mousemove', e => {
         if (!on) return;
-        here = d;
-        mouse = { x: e.clientX, y: e.clientY };
+        moveTo(d, e);
         if (ours(e)) return;
         swallow(e);
         if (busy) return;
@@ -977,8 +1006,8 @@
         // A tap has no move before it, and a page that scrolled has something else under the pointer. The arrows' steps
         // are kept only for the same element with the same Alt.
         const hit = hitOf(e), exact = !!e.altKey;
-        here = d;
-        pointer = mouse = { x: e.clientX, y: e.clientY };
+        moveTo(d, e);
+        pointer = mouse;
         if (hit !== raw || exact !== alt || (hovered && !hovered.isConnected)) { alt = exact; hoverAt(hit); }
         const el = hovered?.isConnected ? current() : null;
         if (!el) env.miss?.();
@@ -1052,7 +1081,7 @@
   const picker = createPicker({
     into: document.documentElement,
     top: { contentWindow: window },
-    view: () => ({ x: window.scrollX, y: window.scrollY, k: 1, w: window.innerWidth, h: window.innerHeight }),
+    view: () => ({ x: window.scrollX, y: window.scrollY, k: 1, w: window.innerWidth, h: window.innerHeight, left: window.scrollX, top: window.scrollY }),
     post: msg => window.parent.postMessage({ rw: 'comment', ...msg }, HOST),
     // The file is written again between looks: a selector by position can land on another element.
     resolve: targets => targets.map(t => resolveTarget(document, t, true)),

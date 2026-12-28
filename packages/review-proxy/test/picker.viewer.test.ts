@@ -153,6 +153,46 @@ describe.skipIf(!chromium)("picking around a mirrored page, in chromium", () => 
     expect(clip.y).toBeGreaterThanOrEqual(frame.y);
   });
 
+  it("a scroll shows what is under a mouse that did not move, in a frame, in the page around it and in a shadow root", async () => {
+    await picking(true);
+    const at = (await child().locator("#inner-q2").boundingBox())!;
+    const frame = (await top().locator("#child").boundingBox())!;
+    await page.mouse.move(at.x + 5, frame.y + 30);
+    await page.mouse.move(at.x + 9, frame.y + 30);
+    const outlined = async () => { const o = (await outline().boundingBox())!; return [o.x, o.y, o.width].map(Math.round); };
+    const boxOf = async (l: import("playwright").Locator) => { const b = (await l.boundingBox())!; return [b.x, b.y, b.width].map(Math.round); };
+    // The events a scroll sends are given by hand, without the mouse move a browser may add: from the page around the frame.
+    await page.evaluate(() => {
+      const doc = (document.getElementById("page") as HTMLIFrameElement).contentDocument!, host = doc.createElement("div");
+      host.id = "host";
+      host.style.cssText = "position:fixed;inset:0;z-index:9;background:#fff";
+      host.attachShadow({ mode: "open" }).innerHTML = '<p id="inside" style="margin:0;height:1000px;width:300px">inside</p>';
+      doc.body.append(host);
+      doc.dispatchEvent(new Event("scroll"));
+    });
+    expect(await outlined()).toEqual(await boxOf(top().locator("#inside")).then(([x, y, w]) => [x, y, w]));
+    await page.evaluate(() => { const doc = (document.getElementById("page") as HTMLIFrameElement).contentDocument!; doc.getElementById("host")!.remove(); doc.dispatchEvent(new Event("scroll")); });
+    const body = await boxOf(child().locator("body"));
+    expect((await outlined())[2]).toBe(body[2]); // back in the frame
+  });
+
+  it("on a page that does not begin at the corner of the view, pins and the label stay in the view and at their places", async () => {
+    await page.locator("#page").evaluate((f) => { Object.assign((f as HTMLElement).style, { position: "absolute", left: "200px", top: "60px", transform: "scale(1)" }); });
+    await pins([{ id: "a", n: 1, target: { tag: "h1", selector: "#title", text: "Account" } }]);
+    await expect.poll(() => page.locator("#layer .pin").count()).toBe(1);
+    const middle = async (l: import("playwright").Locator) => { const b = (await l.boundingBox())!; return [b.x + b.width / 2, b.y + b.height / 2]; };
+    const title = (await top().locator("#title").boundingBox())!, pin = await middle(page.locator("#layer .pin"));
+    expect(Math.abs(pin[0]! - title.x)).toBeLessThan(1.5);
+    expect(Math.abs(pin[1]! - title.y)).toBeLessThan(1.5); // at the very top of the page, which is not that of the view
+    await top().locator("body").evaluate((b) => { b.style.marginTop = "-130px"; });
+    await picking(true);
+    const chart = (await top().locator("#chart").boundingBox())!;
+    await page.mouse.move(chart.x + 60, chart.y + 60);
+    await page.mouse.move(chart.x + 64, chart.y + 60);
+    const label = (await page.locator("#layer .whole").boundingBox())!;
+    expect(Math.abs(label.y + label.height - chart.y)).toBeLessThan(1.5); // above it: there is room in the view, though not in the page
+  });
+
   it("arrows go to the parent and back, also when something else had the keyboard; Escape says so", async () => {
     await picking(true);
     await page.locator("#field").focus();

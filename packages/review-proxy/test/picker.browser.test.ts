@@ -152,6 +152,26 @@ describe.skipIf(!chromium)("finding an element of a page, in chromium", () => {
     expect({ same: r.same, how: r.how }).toEqual({ same: true, how: 'selector' });
   });
 
+  it('on a page written anew, an element found by its place has to say the same; one found by its own id has not, through shadow roots too', async () => {
+    const r = await page.evaluate(() => {
+      const P = (window as unknown as { Pick: Finder }).Pick, top = { contentWindow: window } as unknown as HTMLIFrameElement;
+      const card = (id?: string) => {
+        const e = document.createElement('x-card');
+        if (id) e.id = id;
+        e.attachShadow({ mode: 'open' }).innerHTML = '<p id="price">9</p>';
+        document.body.append(e);
+        return e.shadowRoot!.querySelector('p')!;
+      };
+      const li = document.querySelector('li')!, byPlace = [li, card()], byName = [document.querySelector<HTMLElement>('#uni')!, card('basic')];
+      return [byPlace, byName].map(all => all.map(el => {
+        const t = P.buildTarget(el, '', top);
+        el.textContent = 'other words';
+        return [P.resolveTarget(document, t, true).how, P.resolveTarget(document, t).how];
+      }));
+    });
+    expect(r).toEqual([[['none', 'selector'], ['none', 'selector']], [['selector', 'selector'], ['selector', 'selector']]]);
+  });
+
   it('shadow steps ignore separator text inside attributes and keep light-DOM text fallback', async () => {
     const r = await page.evaluate(() => {
       const P = (window as unknown as { Pick: Finder }).Pick;
