@@ -160,7 +160,7 @@ describe.skipIf(!chromium)("picker through the proxy, in chromium", () => {
         await expect.poll(() => lastPick(page).then((p) => p.tag + " " + p.text)).toBe("div no id here");
         const deep = await lastPick(page);
         expect(deep.selector).toBe("div > div > div");
-        expect(await frameOf(page).locator(deep.selector).count()).toBe(1);
+        expect(await f.locator("body").evaluate((b, sel) => b.ownerDocument.querySelectorAll(sel).length, deep.selector)).toBe(1); // in the page: a locator also looks into the picker's own
 
         // arrows: hover li, ArrowUp moves the outline to the ul, click picks the ul; ArrowDown goes back
         await f.locator("li").nth(2).hover();
@@ -202,8 +202,10 @@ describe.skipIf(!chromium)("picker through the proxy, in chromium", () => {
         expect(await f.locator("inplan-pins .pin").allTextContents()).toEqual(["1", "2"]);
         const pin1 = (await f.locator("inplan-pins .pin").first().boundingBox())!;
         const buyBox = (await f.locator("#buy").boundingBox())!;
-        expect(Math.abs(pin1.x + 10 - buyBox.x)).toBeLessThanOrEqual(2); // badge centred on the element's top-left corner
-        expect(Math.abs(pin1.y + 10 - buyBox.y)).toBeLessThanOrEqual(2);
+        // centred on the element's top-left corner, but 16px from the edges at least, so all of it is there to click
+        const at = { x: Math.max(16, buyBox.x), y: Math.max(16, buyBox.y) };
+        expect(Math.abs(pin1.x + 12 - at.x)).toBeLessThanOrEqual(2);
+        expect(Math.abs(pin1.y + 12 - at.y)).toBeLessThanOrEqual(2);
 
         await f.locator("inplan-pins .pin").first().click();
         await expect.poll(() => page.evaluate(() => (window as any).log.pins)).toEqual(["cmt-aaaaaa"]);

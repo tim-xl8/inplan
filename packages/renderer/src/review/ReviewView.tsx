@@ -53,6 +53,29 @@ export const PAGE_LOAD_TIMEOUT_MS = 20_000;
 const fullLabel = (t: WebTarget): string => (t.text ? `<${t.tag}> “${t.text}” · ${t.selector}` : `<${t.tag}> ${t.selector}`);
 /** "Name <email>" shows as "Name"; an author that is only "<email>" keeps the address rather than going blank. */
 const displayName = (author: string): string => author.replace(/\s*<.*>$/, "") || author.replace(/^<(.*)>$/, "$1");
+/** What can be commented on in part, by its tag. */
+const MEDIA = new Map([["img", "image"], ["svg", "graphic"], ["canvas", "graphic"], ["video", "video"]] as const);
+const percent = (n: number): string => `${Math.round(Math.min(1, Math.max(0, n)) * 100)}%`;
+const two = (n: number): string => String(Math.floor(n)).padStart(2, "0");
+const clock = (s: number): string => (s < 3600 ? `${Math.floor(s / 60)}:${two(s % 60)}` : `${Math.floor(s / 3600)}:${two((s % 3600) / 60)}:${two(s % 60)}`);
+
+/** What a comment is on, in words. */
+function describe(t: WebTarget, tr: ReturnType<typeof useT>): string {
+  const kind = MEDIA.get(t.tag as "img");
+  if (!kind || !(t.part || t.whole)) return label(t);
+  const what = tr(`review.${kind}`);
+  if (!t.part) return tr("review.wholeOf", { what });
+  const { x, y, w, h } = t.part;
+  const spot = tr("review.partOf", { x: percent(x + w / 2), y: percent(y + h / 2), what });
+  return t.at === undefined ? spot : tr("review.atMoment", { what: spot, time: clock(t.at) });
+}
+/** The picture of a part of an image, a graphic or a video, or of the whole of one, before those words. A ring, the mark
+ *  drawn on the page, until a part's has come or where it cannot be made (an image that may not be read). */
+function Thumb({ target: t, thumb }: { target: WebTarget; thumb: string | undefined }): JSX.Element | null {
+  if (!MEDIA.has(t.tag as "img") || !(t.part || (t.whole && thumb))) return null;
+  return thumb ? <img className={t.part ? "ap-review-thumb" : "ap-review-thumb whole"} src={thumb} alt="" /> : <span className="ap-review-thumb" aria-hidden="true" />;
+}
+
 const label = (t: WebTarget): string => (t.text ? `<${t.tag}> “${t.text.length > 40 ? t.text.slice(0, 40) + "…" : t.text}”` : `<${t.tag}> ${t.selector}`);
 
 export function ReviewView(props: ReviewViewProps): JSX.Element {
@@ -77,7 +100,8 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
   const [mode, setMode] = useState(false);
   const [found, setFound] = useState<Record<string, FoundBy>>({});
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [draft, setDraft] = useState<{ target: WebTarget; text: string } | null>(null);
+  const [draft, setDraft] = useState<{ target: WebTarget; thumb?: string; text: string } | null>(null);
+  const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [showDangling, setShowDangling] = useState(false);
   const [showResolved, setShowResolved] = useState(false);
 
@@ -114,13 +138,14 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
     const off = [
       ...(a.onError ? [a.onError((e) => fail(e.message))] : []),
       ...(a.onCancel ? [a.onCancel(() => { if (live) setMode(false); })] : []),
-      a.onPick((target) => {
+      a.onPick((target, thumb) => {
         if (!live || readOnlyRef.current || failed) return;
         // Picking another element while a draft is open moves the draft there, keeping what was typed.
-        setDraft((d) => ({ target, text: d?.text ?? "" }));
+        setDraft((d) => ({ target, thumb, text: d?.text ?? "" }));
         setMode(false);
       }),
       a.onPinClick((id) => setActiveId(id)),
+      ...(a.onThumbs ? [a.onThumbs((next) => setThumbs((all) => ({ ...all, ...next })))] : []),
       a.onStates((next) => setFound((prev) => (sameStates(prev, next) ? prev : next))),
     ];
     return () => {
@@ -264,7 +289,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
         <aside hidden={!commenting} className="ap-review-rail" aria-label={tr("review.rail")} ref={railRef} tabIndex={-1}>
           {draft && (
             <div className="ap-review-card ap-review-draft">
-              <div className="ap-review-target" title={fullLabel(draft.target)}>{tr("review.newCommentOn", { target: label(draft.target) })}</div>
+              <div className="ap-review-target" title={fullLabel(draft.target)}><Thumb target={draft.target} thumb={draft.thumb} />{tr("review.newCommentOn", { target: describe(draft.target, tr) })}</div>
               {readOnly && <p className="ap-review-hint" role="status">{tr("review.draftKept")}</p>}
               {!readOnly && failure && <p className="ap-review-hint" role="status">{tr("review.draftPageDown")}</p>}
               <textarea
@@ -300,6 +325,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
             : canPick ? tr("review.noneYetPick") : tr("review.noneYet")}</p>}
           {shown.map((t) => (
             <ThreadCard
+              thumb={thumbs[t.thread.root.id]}
               key={t.thread.root.id}
               t={t}
               active={t.thread.root.id === activeId}
@@ -328,6 +354,7 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
 
 function ThreadCard(p: {
   t: WebThread;
+  thumb: string | undefined;
   active: boolean;
   readOnly?: boolean;
   confirmDelete: boolean;
@@ -355,7 +382,7 @@ function ThreadCard(p: {
     <div className={`ap-review-card${p.active ? " active" : ""}${dangling ? " dangling" : ""}${root.resolved ? " resolved" : ""}`} data-comment-id={root.id}>
       <button className="ap-review-thread-head" type="button" onClick={p.onSelect}>
         <span className="ap-review-n">{t.n}</span>
-        <span className="ap-review-target" title={fullLabel(t.target)}>{label(t.target)}</span>
+        <span className="ap-review-target" title={fullLabel(t.target)}><Thumb target={t.target} thumb={p.thumb} />{describe(t.target, tr)}</span>
         {dangling && <span className="ap-review-badge">{tr("review.badgeDetached")}</span>}
         {t.found === "text" && <span className="ap-review-badge">{tr("review.badgeFoundByText")}</span>}
       </button>

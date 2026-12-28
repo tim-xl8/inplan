@@ -19,14 +19,16 @@ const web = (id: string, text: string, extra: Partial<Comment> = {}): Comment =>
 const doc = (comments: Comment[] = []): ParsedDocument => ({ body: "<iframe>", comments });
 
 function fakeAdapter() {
-  const picks = new Set<(t: WebTarget) => void>();
+  const picks = new Set<(t: WebTarget, thumb?: string) => void>();
+  const thumbs = new Set<(t: Record<string, string>) => void>();
   const clicks = new Set<(id: string) => void>();
   const states = new Set<(s: Record<string, FoundBy>) => void>();
   const a = {
     setCommentMode: vi.fn(),
     setPins: vi.fn(),
     focus: vi.fn(),
-    onPick: (cb: (t: WebTarget) => void) => (picks.add(cb), () => void picks.delete(cb)),
+    onThumbs: (cb: (t: Record<string, string>) => void) => (thumbs.add(cb), () => void thumbs.delete(cb)),
+    onPick: (cb: (t: WebTarget, thumb?: string) => void) => (picks.add(cb), () => void picks.delete(cb)),
     onPinClick: (cb: (id: string) => void) => (clicks.add(cb), () => void clicks.delete(cb)),
     onStates: (cb: (s: Record<string, FoundBy>) => void) => (states.add(cb), () => void states.delete(cb)),
     ready: Promise.resolve(),
@@ -34,7 +36,8 @@ function fakeAdapter() {
   } satisfies PageAdapter;
   return {
     a,
-    pick: (t = target) => act(() => picks.forEach((cb) => cb(t))),
+    pick: (t = target, thumb?: string) => act(() => picks.forEach((cb) => cb(t, thumb))),
+    pictures: (t: Record<string, string>) => act(() => thumbs.forEach((cb) => cb(t))),
     pinClick: (id: string) => act(() => clicks.forEach((cb) => cb(id))),
     report: (s: Record<string, FoundBy>) => act(() => states.forEach((cb) => cb(s))),
   };
@@ -48,6 +51,24 @@ function setup(comments: Comment[] = [], props: Partial<React.ComponentProps<typ
 }
 
 describe("ReviewView", () => {
+  it("says which part of an image, a graphic or a video a comment is on, with its picture or a ring in its place", async () => {
+    const on = (extra: Partial<WebTarget>): WebTarget => ({ ...target, text: "", selector: "#m", ...extra });
+    const part = { x: 0.2, y: 0.5, w: 0.2, h: 0.2 }, png = "data:image/png;base64,AAAA";
+    const s = setup([
+      web("cmt-a", "a", { target: on({ tag: "svg", part }) }), web("cmt-b", "b", { target: on({ tag: "video", part, at: 3725.4 }) }),
+      web("cmt-c", "c", { target: on({ tag: "img", whole: true }) }), web("cmt-d", "d", { target: on({ tag: "img" }) }),
+      web("cmt-e", "e", { target: JSON.parse('{"tag":"__proto__","selector":"#x","text":"Odd","box":{"x":0,"y":0,"w":9,"h":9},"vw":9,"vh":9,"whole":true}') }),
+    ]);
+    await act(() => s.a.ready);
+    const lines = () => Array.from(s.container.querySelectorAll(".ap-review-target"), (e) => `${e.querySelector(".ap-review-thumb")?.localName ?? "-"} ${e.textContent}`);
+    expect(lines()).toEqual(["span “at 30% across, 60% down” of the graphic", "span “at 30% across, 60% down” of the video at 1:02:05", "- the whole image", "- <img> #m", "- <__proto__> “Odd”"]);
+    s.pictures({ "cmt-a": png });
+    s.pictures({ "cmt-c": png });
+    expect(lines().map((l) => l.split(" ")[0])).toEqual(["img", "span", "img", "-", "-"]);
+    s.pick(on({ tag: "canvas", part }), png);
+    expect(lines()[0]).toBe("img New comment on “at 30% across, 60% down” of the graphic");
+  });
+
   it("keeps the button name stable, cancels picking on Escape, and opens the composer on a pick", async () => {
     const s = setup();
     await act(() => s.a.ready);

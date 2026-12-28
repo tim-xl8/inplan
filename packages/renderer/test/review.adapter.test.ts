@@ -40,9 +40,21 @@ describe("RadioWright adapter", () => {
     from({ rw: "comment", op: "pick", target });
     from({ rw: "comment", op: "pin", id: "cmt-aaaaaa" });
     from({ rw: "comment", op: "states", states: { a: "selector", b: "none", c: "text", d: "bogus" } });
-    expect(pick).toHaveBeenCalledWith(target);
+    expect(pick).toHaveBeenCalledWith(target, undefined);
     expect(pin).toHaveBeenCalledWith("cmt-aaaaaa");
     expect(states).toHaveBeenCalledWith({ a: "selector", b: "none", c: "text" });
+  });
+
+  it("reports the pictures the page sends, and only those that are pictures", () => {
+    const { adapter, from } = setup();
+    const pick = vi.fn(), thumbs = vi.fn();
+    adapter.onPick(pick);
+    adapter.onThumbs!(thumbs);
+    from({ rw: "comment", op: "pick", target, thumb: "data:image/png;base64,AAAA" });
+    from({ rw: "comment", op: "pick", target, thumb: "data:image/svg+xml,<svg/>" });
+    expect(pick.mock.calls).toEqual([[target, "data:image/png;base64,AAAA"], [target, undefined]]);
+    from({ rw: "comment", op: "thumbs", thumbs: { a: "data:image/png;base64,AAAA", b: "https://evil.example/x.png" } });
+    expect(thumbs).toHaveBeenCalledWith({ a: "data:image/png;base64,AAAA" });
   });
 
   it("ignores messages from another origin, another window, or without the marker", () => {
