@@ -786,6 +786,8 @@
     /** The outline and the circle go to `hit`, an element of the page (or null). */
     const hoverAt = hit => {
       raw = hit;
+      // A scroll within a shadow root is not heard outside it.
+      for (let r = hit?.getRootNode(); r?.host && r.host !== host; r = r.host.getRootNode()) if (!roots.has(r)) { roots.add(r); r.addEventListener('scroll', scrolled, true); }
       media = hit && !alt && mouse ? mediaAt(hit, mouse.x, mouse.y, host) : null;
       const el = media || (hit && preferred(hit, alt));
       if (el !== hovered) up = 0;
@@ -793,6 +795,7 @@
       if (el) show(current()); else outline.hidden = true;
       showPart();
     };
+    const roots = new WeakSet(), scrolled = () => { again(); if (pins.length) schedule(); };
     const setAlt = v => { if (v === alt) return; alt = v; if (on && !busy && raw?.isConnected) hoverAt(raw); };
     /** Where the mouse is in the topmost page's viewport. */
     let spot = null;
@@ -808,7 +811,12 @@
       let doc = top.contentWindow?.document, at = spot, under = null;
       while (docs.has(doc)) {
         under = doc.elementFromPoint(at.x, at.y);
-        for (let e = under; e?.shadowRoot && e !== host; ) { e = e.shadowRoot.elementFromPoint(at.x, at.y); if (!e || e === under) break; under = e; }
+        for (let e = under; e?.shadowRoot && e !== host; ) {
+          // Asked for one element the root names its host where words are slotted into it: the first that is its own.
+          const root = e.shadowRoot, deeper = root.elementsFromPoint(at.x, at.y).find(x => x.getRootNode() === root);
+          if (!deeper) break;
+          under = e = deeper;
+        }
         if (!docs.has(under?.contentDocument)) break;
         at = intoFrame(at, under);
         doc = under.contentDocument;
@@ -1021,7 +1029,7 @@
       // cancel the click that picks.)
       for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'dblclick', 'contextmenu', 'keyup', 'keypress', 'beforeinput', 'input',
         'compositionstart', 'paste', 'cut', 'drop', 'dragstart', 'dragover']) listen(type, e => { if (on && !ours(e)) swallow(e); });
-      listen('scroll', () => { again(); if (pins.length) schedule(); });
+      listen('scroll', scrolled);
       // An image that comes later, or a video that gets to the moment, has its picture then.
       for (const type of ['load', 'loadeddata', 'seeked', 'pause']) listen(type, () => { if (pins.length) schedule(); });
     }

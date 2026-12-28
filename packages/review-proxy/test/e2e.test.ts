@@ -108,7 +108,7 @@ async function open(hostName: "127.0.0.1" | "localhost", path = "/page", sameSit
   proxies.push(proxy);
   const name = `h${hostPages.size}`;
   hostPages.set(name, hostHtml(proxy.url, proxy.origin));
-  const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+  const page = await (await browser.newContext({ viewport: { width: 1000, height: 700 } })).newPage(); // a context that a test can open another page in
   await page.goto(`${hostOrigin}/${name}`);
   return { page, proxy, hostOrigin, name };
 }

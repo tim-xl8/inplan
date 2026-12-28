@@ -96,11 +96,13 @@ describe.skipIf(!chromium)("picking around a mirrored page, in chromium", () => 
   it("circles a part of a chart, in the page and in a frame of it, with its picture; the page sees nothing", async () => {
     await picking(true);
     for (const [where, id, f] of [[top(), "chart", undefined], [child(), "inner", "f1"]] as const) {
-      await where.locator(`#${id}-q2`).scrollIntoViewIfNeeded();
+      await where.locator(`#${id}`).evaluate((e) => e.scrollIntoView({ block: "center" }));
+      await page.waitForTimeout(100); // the scroll's own events
       const bar = (await where.locator(`#${id}-q2`).boundingBox())!, x = bar.x + bar.width / 2, y = bar.y + bar.height / 2;
       await page.mouse.move(x - 5, y);
       await page.mouse.move(x, y);
       // The circle is where the mouse is, as large on screen as it says, whatever the page's scale.
+      await page.locator("#layer .layer > .clip .circle").waitFor();
       const ring = (await page.locator("#layer .layer > .clip .circle").boundingBox())!;
       expect(Math.abs(ring.x + ring.width / 2 - x)).toBeLessThan(1.5);
       expect(Math.abs(ring.y + ring.height / 2 - y)).toBeLessThan(1.5);
@@ -171,6 +173,21 @@ describe.skipIf(!chromium)("picking around a mirrored page, in chromium", () => 
       doc.dispatchEvent(new Event("scroll"));
     });
     expect(await outlined()).toEqual(await boxOf(top().locator("#inside")).then(([x, y, w]) => [x, y, w]));
+    // Within a shadow root: a real scroll of a list in it, and words of the host's own in a slot of it.
+    const inRoot = (html: string, light = "") => page.evaluate(([h, l]) => {
+      const host = (document.getElementById("page") as HTMLIFrameElement).contentDocument!.getElementById("host")!;
+      host.shadowRoot!.innerHTML = h!;
+      host.innerHTML = l!;
+    }, [html, light]);
+    await inRoot('<div id="list" style="height:400px;width:500px;overflow:auto"><p id="one" style="margin:0;height:600px;width:310px">one</p><p id="two" style="margin:0;height:900px;width:320px">two</p></div>');
+    await page.mouse.move(at.x + 12, frame.y + 30);
+    expect((await outlined())[2]).toBe((await boxOf(top().locator("#one")))[2]);
+    await top().locator("#list").evaluate((l) => { l.scrollTop = 600; });
+    await expect.poll(async () => (await outlined())[2]).toBe((await boxOf(top().locator("#two")))[2]);
+    await inRoot('<div id="own" style="font-size:300px;line-height:400px;width:330px"><slot></slot></div>', "WWWWWWW");
+    await page.evaluate(() => (document.getElementById("page") as HTMLIFrameElement).contentDocument!.dispatchEvent(new Event("scroll")));
+    expect((await outlined())[2]).toBe((await boxOf(top().locator("#own")))[2]);
+    await page.mouse.move(at.x + 5, frame.y + 30);
     await page.evaluate(() => { const doc = (document.getElementById("page") as HTMLIFrameElement).contentDocument!; doc.getElementById("host")!.remove(); doc.dispatchEvent(new Event("scroll")); });
     const body = await boxOf(child().locator("body"));
     expect((await outlined())[2]).toBe(body[2]); // back in the frame
