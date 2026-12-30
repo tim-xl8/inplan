@@ -4,7 +4,7 @@
 // The picker on an image, a graphic or a video of the page: a click is on the circled part, the label on it is the
 // whole. Drawing and geometry need a browser; here the boxes are given and the pictures fail, as for another origin.
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // The script as text (Vite): it is served as is, so it is no module.
 import picker from "../src/picker.js?raw";
 
@@ -28,7 +28,10 @@ function put(sel: string, x: number, y: number, w: number, h: number): void {
 
 /** A page with `html`, each selector in `at` with its box [selector, x, y, w, h], the first that has a point on top. */
 function page(html: string, at: typeof boxes): void {
-  if (listen) host({ op: "mode", on: false }); // the last test's picker, which would take this one's events
+  if (listen) { // the last test's picker, which would take this one's events, and answer them with its comments' pictures
+    host({ op: "mode", on: false });
+    host({ op: "pins", pins: [] });
+  }
   sent = [];
   boxes = at;
   document.documentElement.querySelector("inplan-pins")?.remove();
@@ -51,14 +54,35 @@ const event = (type: string, sel: string, x: number, y: number, more = {}) =>
 const key = (k: string) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
 const label = () => document.querySelector("inplan-pins")!.shadowRoot!.querySelector(".whole") as HTMLElement;
 const button = (i: number) => label().querySelectorAll("button")[i] as HTMLButtonElement;
-/** The next pick, once its picture is made or has failed; undefined when none comes. */
+// Nothing here waits for a time to pass. The frames the picker asks for are held, and run by settle(); and a turn of the
+// event loop runs every promise that is waiting (the picture is made of promises and nothing else), so what has not
+// happened by the end of settle() is not going to.
+let frames: Array<() => void> = [];
+const realFrame = window.requestAnimationFrame;
+beforeEach(() => {
+  frames = [];
+  window.requestAnimationFrame = ((cb: () => void) => frames.push(cb)) as never;
+});
+afterEach(() => { window.requestAnimationFrame = realFrame; });
+async function settle(): Promise<void> {
+  for (let round = 0; round < 20; round++) {
+    await new Promise<void>((r) => setTimeout(r, 0));
+    if (!frames.length) return;
+    const now = frames;
+    frames = [];
+    now.forEach((cb) => cb());
+  }
+  throw new Error("the picker is still asking for frames after 20 rounds");
+}
+/** The next pick, once its picture is made or has failed; undefined when none came. */
 const picked = async () => {
-  for (let i = 0; i < 40 && !sent.some((m) => m.op === "pick" && !taken.has(m)); i++) await new Promise((r) => setTimeout(r, 5));
+  await settle();
   const m = sent.filter((x) => x.op === "pick").at(-1);
   if (!m || taken.has(m)) return undefined;
   taken.add(m);
   return m.target;
 };
+const pickCount = () => sent.filter((m) => m.op === "pick").length;
 
 describe("commenting on an image, a graphic or a video of a page", () => {
   beforeEach(() => localStorage.clear());
@@ -164,80 +188,128 @@ describe("commenting on an image, a graphic or a video of a page", () => {
     }
   });
 
-  it("sends the picture with the pick and for the pins, and takes no second click while it is made", async () => {
+  describe("the picture of what is picked", () => {
     const png = "data:image/png;base64,AAAA", proto = HTMLCanvasElement.prototype;
-    const { getContext, toDataURL } = proto;
+    const real = { getContext: proto.getContext, toDataURL: proto.toDataURL };
     let made = 0, painted = [0, 0];
-    proto.getContext = (() => ({ scale() {}, translate() {}, beginPath() {}, rect() {}, clip() {}, drawImage() {}, getImageData: () => ({ data: painted }) })) as never;
-    proto.toDataURL = () => { made++; return png; };
-    try {
-      let through = 0;
+    beforeEach(() => {
+      made = 0;
+      painted = [0, 0];
+      proto.getContext = (() => ({ scale() {}, translate() {}, beginPath() {}, rect() {}, clip() {}, drawImage() {}, getImageData: () => ({ data: painted }) })) as never;
+      proto.toDataURL = () => { made++; return png; };
+    });
+    afterEach(() => { Object.assign(proto, real); });
+
+    /** The picture of the pins' list as it is sent: every new list is answered, so one that has none says so. */
+    const drawn = async (pins: unknown[]) => { sent = []; host({ op: "pins", pins }); await settle(); return sent.filter((m) => m.op === "thumbs").map((m) => (m as unknown as { thumbs: object }).thumbs); };
+    const photo = (loaded = true) => {
       page('<img id="photo"><video id="clip"></video><canvas id="plot"></canvas>', [["#photo", 0, 0, 400, 200], ["#clip", 0, 300, 400, 200], ["#plot", 0, 600, 400, 200]]);
-      const photo = document.querySelector("#photo")!;
-      Object.defineProperty(photo, "complete", { configurable: true, get: () => true });
-      photo.addEventListener("click", () => through++);
+      Object.defineProperty(document.querySelector("#photo")!, "complete", { configurable: true, get: () => loaded });
+    };
+    const clickPhoto = (more = {}) => { host({ op: "mode", on: true }); event("mousemove", "#photo", 200, 100, more); event("click", "#photo", 200, 100, more); };
+
+    it("goes with the pick, and a second click while it is made is not taken", async () => {
+      photo();
+      let through = 0;
+      document.querySelector("#photo")!.addEventListener("click", () => through++);
       host({ op: "mode", on: true });
       event("mousemove", "#photo", 200, 100);
       event("click", "#photo", 200, 100);
       event("click", "#photo", 200, 100);
-      const target = await picked();
+      await settle();
       expect(sent.filter((m) => m.op === "pick")).toHaveLength(1);
       expect(sent.find((m) => m.op === "pick")!.thumb).toBe(png);
-      expect(through).toBe(0);
+      expect(through).toBe(0); // nothing reaches the page
+    });
+
+    it("is sent for the comment made of the pick, the same one and not a new one, again with every new list", async () => {
+      photo();
+      clickPhoto();
+      const target = await picked();
       host({ op: "mode", on: false });
-      // The comment made of it: the same picture, not a new one. Every new list of pins is answered.
-      const drawn = async (pins: unknown[]) => { sent = []; host({ op: "pins", pins }); await new Promise((r) => setTimeout(r, 60)); return sent.filter((m) => m.op === "thumbs").map((m) => (m as unknown as { thumbs: object }).thumbs); };
       const pin = { id: "cmt-a", n: 1, target };
       expect(await drawn([pin])).toEqual([{ "cmt-a": png }]);
       expect(await drawn([pin])).toEqual([{ "cmt-a": png }]);
       expect(made).toBe(1);
-      // Turned off while the picture is made: that pick is dropped, also when picking is on again by then.
-      sent = [];
+    });
+
+    it("is dropped, with its pick, when picking was turned off while it was made, also if it is on again by then", async () => {
+      photo();
+      clickPhoto();
+      host({ op: "mode", on: false });
       host({ op: "mode", on: true });
+      await settle();
+      expect(pickCount()).toBe(0);
+      // The same page picks as ever once asked again.
       event("mousemove", "#photo", 200, 100);
       event("click", "#photo", 200, 100);
-      host({ op: "mode", on: false });
-      host({ op: "mode", on: true });
-      expect(await picked()).toBeUndefined();
-      host({ op: "mode", on: false });
-      // An image that is still loading has its picture when it has come.
-      const seen = made;
-      let there = false;
-      Object.defineProperty(photo, "complete", { configurable: true, get: () => there });
-      const late = { id: "cmt-c", n: 3, target: { ...target, part: { x: 0, y: 0, w: 0.5, h: 0.5 } } };
-      expect(await drawn([late])).toEqual([]);
-      there = true;
-      photo.dispatchEvent(new Event("load"));
-      await new Promise((r) => setTimeout(r, 80));
-      expect(sent.filter((m) => m.op === "thumbs")).toHaveLength(1);
-      expect(made).toBe(seen + 1);
-      made = 1;
-      // Another moment of a video is not on screen; paused on the one of the comment, it has a picture after a reload too.
-      const clip = document.querySelector("#clip")!, still = [{ id: "cmt-b", n: 2, target: { ...target, tag: "video", selector: "#clip", at: 5 } }];
-      Object.defineProperty(clip, "readyState", { value: 4 });
-      Object.defineProperty(clip, "currentTime", { value: 2, writable: true });
-      expect(await drawn(still)).toEqual([]);
-      expect(made).toBe(1);
-      (clip as HTMLVideoElement).currentTime = 5.02;
+      expect(await picked()).toMatchObject({ selector: "#photo" });
+      expect(pickCount()).toBe(1);
+    });
+
+    it("of an image that is still loading comes when it has", async () => {
+      let loaded = false;
+      photo();
+      Object.defineProperty(document.querySelector("#photo")!, "complete", { configurable: true, get: () => loaded });
+      const pin = { id: "cmt-c", n: 3, target: { tag: "img", selector: "#photo", text: "", box: { x: 0, y: 0, w: 400, h: 200 }, vw: 1024, vh: 768, part: { x: 0, y: 0, w: 0.5, h: 0.5 } } };
+      expect(await drawn([pin])).toEqual([]);
+      expect(made).toBe(0);
+      loaded = true;
       sent = [];
-      clip.dispatchEvent(new Event("seeked"));
-      await new Promise((r) => setTimeout(r, 60));
+      document.querySelector("#photo")!.dispatchEvent(new Event("load"));
+      await settle();
       expect(sent.filter((m) => m.op === "thumbs")).toHaveLength(1);
-      // A canvas the page has not painted yet is tried again.
-      const plot = [{ id: "cmt-d", n: 4, target: { ...target, tag: "canvas", selector: "#plot" } }];
+      expect(made).toBe(1);
+    });
+
+    describe("of a video", () => {
+      const pin = { id: "cmt-b", n: 2, target: { tag: "video", selector: "#clip", text: "", box: { x: 0, y: 300, w: 400, h: 200 }, vw: 1024, vh: 768, part: { x: 0, y: 0, w: 0.5, h: 0.5 }, at: 5 } };
+      const clip = () => document.querySelector("#clip") as HTMLVideoElement;
+      beforeEach(() => {
+        photo();
+        Object.defineProperty(clip(), "readyState", { value: 4, configurable: true });
+        Object.defineProperty(clip(), "currentTime", { value: 2, writable: true, configurable: true });
+      });
+
+      it("is not made at another moment than the comment's", async () => {
+        expect(await drawn([pin])).toEqual([]);
+        expect(made).toBe(0);
+      });
+
+      it("is made when the video is paused on that moment, also after a reload of the page", async () => {
+        expect(await drawn([pin])).toEqual([]);
+        clip().currentTime = 5.02;
+        sent = [];
+        clip().dispatchEvent(new Event("seeked"));
+        await settle();
+        expect(sent.filter((m) => m.op === "thumbs")).toHaveLength(1);
+        expect(made).toBe(1);
+      });
+
+      it("is not made of one that has not loaded", async () => {
+        Object.defineProperty(clip(), "readyState", { value: 1, configurable: true });
+        clip().currentTime = 5;
+        expect(await drawn([pin])).toEqual([]);
+        expect(made).toBe(0);
+      });
+    });
+
+    it("of a canvas the page has not painted yet is tried again", async () => {
+      photo();
+      const plot = [{ id: "cmt-d", n: 4, target: { tag: "canvas", selector: "#plot", text: "", box: { x: 0, y: 600, w: 400, h: 200 }, vw: 1024, vh: 768, whole: true } }];
       expect(await drawn(plot)).toEqual([]);
       painted = [0, 9];
       expect(await drawn(plot)).toHaveLength(1);
-      // The exact element, with Alt, says its name: no picture is made for it.
-      const before = made;
-      sent = [];
-      host({ op: "mode", on: true });
-      event("mousemove", "#photo", 200, 100, { altKey: true });
-      event("click", "#photo", 200, 100, { altKey: true });
+    });
+
+    it("is not made for the exact element, which Alt picks and says by its name", async () => {
+      photo();
+      clickPhoto({ altKey: true });
+      await settle();
       expect(sent.filter((m) => m.op === "pick")).toHaveLength(1);
-      expect(made).toBe(before);
-      host({ op: "mode", on: false });
-    } finally { Object.assign(proto, { getContext, toDataURL }); }
+      expect(sent.find((m) => m.op === "pick")!.thumb).toBeUndefined();
+      expect(made).toBe(0);
+    });
   });
 
   it("a graphic that cannot be copied is picked all the same, and the next one too", async () => {
@@ -306,5 +378,113 @@ describe("commenting on an image, a graphic or a video of a page", () => {
     event("mousemove", "#badge", 20, 20);
     event("click", "#badge", 20, 20);
     expect(await picked()).toMatchObject({ tag: "svg", selector: "#badge" });
+  });
+
+  describe("the words it draws, which the host sends in the user's language", () => {
+    const words = { smaller: "Kleiner ([)", larger: "Größer (])", wholeImage: "Ganzes Bild", wholeGraphic: "Ganze Grafik", wholeVideo: "Ganzes Video", pin: "Kommentar {n}" };
+    const pinTarget = { tag: "img", selector: "#photo", text: "", box: { x: 0, y: 0, w: 400, h: 200 }, vw: 1024, vh: 768 };
+    const badges = () => [...document.querySelector("inplan-pins")!.shadowRoot!.querySelectorAll<HTMLElement>(".pin")].map((b) => b.getAttribute("aria-label"));
+    const named = (i: number) => [button(i).getAttribute("aria-label"), button(i).title];
+    const tell = (labels: unknown, origin = HOST, source: unknown = parent) => listen!({ source, origin, data: { rw: "comment", op: "labels", labels } });
+    /** The label on the picture, for each kind of picture. */
+    async function wholes() {
+      const out: string[] = [];
+      for (const sel of ["#photo", "#chart", "#clip"]) {
+        host({ op: "mode", on: true });
+        event("mousemove", sel, 100, sel === "#photo" ? 100 : sel === "#chart" ? 300 : 500);
+        out.push(button(0).textContent!);
+      }
+      return out;
+    }
+    beforeEach(async () => {
+      page('<img id="photo"><svg id="chart"></svg><video id="clip"></video>', [["#photo", 0, 0, 400, 200], ["#chart", 0, 250, 400, 200], ["#clip", 0, 500, 400, 200]]);
+      host({ op: "pins", pins: [{ id: "cmt-a", n: 1, target: pinTarget }, { id: "cmt-b", n: 12, target: pinTarget }] });
+      await settle();
+    });
+
+    it("are English until the host says otherwise", async () => {
+      expect(badges()).toEqual(["Comment 1", "Comment 12"]);
+      expect(await wholes()).toEqual(["Whole image", "Whole graphic", "Whole video"]);
+      expect([named(1), named(2)]).toEqual([["Smaller circle ([)", "Smaller circle ([)"], ["Larger circle (])", "Larger circle (])"]]);
+    });
+
+    it("are the host's, in the buttons, on the picture and on the pins, and the pins have them without a new list", async () => {
+      tell(words);
+      await settle();
+      expect(badges()).toEqual(["Kommentar 1", "Kommentar 12"]);
+      expect(await wholes()).toEqual(["Ganzes Bild", "Ganze Grafik", "Ganzes Video"]);
+      expect([named(1), named(2)]).toEqual([["Kleiner ([)", "Kleiner ([)"], ["Größer (])", "Größer (])"]]);
+    });
+
+    it("are changed one by one, and the rest stays as it was", async () => {
+      tell(words);
+      tell({ wholeVideo: "Video" });
+      await settle();
+      expect(await wholes()).toEqual(["Ganzes Bild", "Ganze Grafik", "Video"]);
+      expect(badges()).toEqual(["Kommentar 1", "Kommentar 12"]);
+    });
+
+    it.each([
+      ["nothing", undefined],
+      ["null", null],
+      ["a string", "wholeImage"],
+      ["a number", 3],
+      ["a list", ["x"]],
+    ])("are not changed by %s", async (_, labels) => {
+      tell(words);
+      tell(labels);
+      await settle();
+      expect(badges()).toEqual(["Kommentar 1", "Kommentar 12"]);
+      expect(await wholes()).toEqual(["Ganzes Bild", "Ganze Grafik", "Ganzes Video"]);
+    });
+
+    it.each([
+      ["a text that is not a string", { wholeImage: 5 }],
+      ["an object", { wholeImage: { toString: () => "x" } }],
+      ["a list", { wholeImage: ["x"] }],
+      ["null", { wholeImage: null }],
+      ["an empty text", { wholeImage: "" }],
+      ["a text of spaces", { wholeImage: "   " }],
+      ["a text of more than 80 characters", { wholeImage: "x".repeat(81) }],
+    ])("keep what they were for %s", async (_, labels) => {
+      tell(words);
+      tell(labels);
+      expect((await wholes())[0]).toBe("Ganzes Bild");
+      expect(() => tell({ ...labels, pin: "Kommentar {n}" })).not.toThrow();
+    });
+
+    it("take a text of 80 characters", async () => {
+      tell({ wholeImage: "x".repeat(80) });
+      expect((await wholes())[0]).toBe("x".repeat(80));
+    });
+
+    it("keep a pin's words that have no place for the number", async () => {
+      tell(words);
+      tell({ pin: "Kommentar" });
+      await settle();
+      expect(badges()).toEqual(["Kommentar 1", "Kommentar 12"]);
+    });
+
+    it("put the number in as text, whatever the host's words have in them", async () => {
+      tell({ pin: "$& $1 {n} $'" });
+      await settle();
+      expect(badges()).toEqual(["$& $1 1 $'", "$& $1 12 $'"]);
+    });
+
+    it("ignore keys that are not words, an object's own members among them", async () => {
+      tell(JSON.parse('{"__proto__":{"wholeImage":"x"},"constructor":"y","toString":"z","wholeAudio":"a","pin":"P {n}"}'));
+      await settle();
+      expect(await wholes()).toEqual(["Whole image", "Whole graphic", "Whole video"]);
+      expect(badges()).toEqual(["P 1", "P 12"]);
+      expect(({} as Record<string, unknown>).wholeImage).toBeUndefined();
+    });
+
+    it("are taken from the host's window and origin only", async () => {
+      tell(words, "https://evil.test");
+      tell(words, HOST, { postMessage: () => {} });
+      await settle();
+      expect(await wholes()).toEqual(["Whole image", "Whole graphic", "Whole video"]);
+      expect(badges()).toEqual(["Comment 1", "Comment 12"]);
+    });
   });
 });

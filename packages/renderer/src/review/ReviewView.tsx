@@ -11,7 +11,7 @@ import { USER_AUTHOR } from "../author";
 import { useT } from "../i18n";
 import { addReply, addWebComment, deleteComment, setResolved } from "../docOps";
 import type { ViewMode } from "../api";
-import { createRadioWrightAdapter, type PageAdapter } from "./adapter";
+import { createRadioWrightAdapter, type PageAdapter, type PickerLabels } from "./adapter";
 import { usePageEditing } from "./PageEditing";
 import { agentSuggestsResolve, filterCounts, isDangling, pagePins, visibleThreads, webThreads, type FoundBy, type WebThread } from "./pins";
 
@@ -58,6 +58,16 @@ const MEDIA = new Map([["img", "image"], ["svg", "graphic"], ["canvas", "graphic
 const percent = (n: number): string => `${Math.round(Math.min(1, Math.max(0, n)) * 100)}%`;
 const two = (n: number): string => String(Math.floor(n)).padStart(2, "0");
 const clock = (s: number): string => (s < 3600 ? `${Math.floor(s / 60)}:${two(s % 60)}` : `${Math.floor(s / 3600)}:${two((s % 3600) / 60)}:${two(s % 60)}`);
+
+/** The words the picker draws on the page, from the catalog: the page has no `useT`. */
+const pickerLabels = (tr: ReturnType<typeof useT>): PickerLabels => ({
+  smaller: tr("review.picker.smaller"),
+  larger: tr("review.picker.larger"),
+  wholeImage: tr("review.picker.wholeImage"),
+  wholeGraphic: tr("review.picker.wholeGraphic"),
+  wholeVideo: tr("review.picker.wholeVideo"),
+  pin: tr("review.picker.pin", { n: "{n}" }),
+});
 
 /** What a comment is on, in words. */
 function describe(t: WebTarget, tr: ReturnType<typeof useT>): string {
@@ -200,6 +210,9 @@ export function ReviewView(props: ReviewViewProps): JSX.Element {
   const commenting = !reading && source === null;
   useEffect(() => { if (!commenting) setMode(false); }, [commenting]);
   useEffect(() => adapter?.setCommentMode(mode && !readOnly), [adapter, mode, readOnly]);
+  // Read at each render, so a change of language reaches a page that is open.
+  const labelsJson = JSON.stringify(pickerLabels(tr));
+  useEffect(() => adapter?.setLabels?.(JSON.parse(labelsJson)), [adapter, labelsJson]);
   // Keyed by content, not identity: the page answers every pin update with its states, and a state
   // update that changed nothing must not send the same pins back (that would loop).
   const pinsJson = JSON.stringify(reading ? [] : pagePins(all, activeId));

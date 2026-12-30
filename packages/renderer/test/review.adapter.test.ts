@@ -57,6 +57,113 @@ describe("RadioWright adapter", () => {
     expect(thumbs).toHaveBeenCalledWith({ a: "data:image/png;base64,AAAA" });
   });
 
+  describe("a picture the page sends is a small PNG in a data: address, and nothing else", () => {
+    const head = "data:image/png;base64,";
+    const png = (length: number) => head + "A".repeat(length - head.length);
+    const sent = (thumb: unknown) => {
+      const { adapter, from } = setup();
+      const pick = vi.fn();
+      adapter.onPick(pick);
+      from({ rw: "comment", op: "pick", target, thumb });
+      adapter.destroy();
+      return pick.mock.calls[0]![1];
+    };
+
+    it("takes one below the size limit, and not one at it or above", () => {
+      expect(sent(png(199_999))).toBe(png(199_999));
+      expect(sent(png(200_000))).toBeUndefined();
+      expect(sent(png(5_000_000))).toBeUndefined();
+    });
+
+    it.each([
+      ["a quote that could end an attribute", `${head}AAAA"onload="x`],
+      ["a space", `${head}AA AA`],
+      ["an angle bracket", `${head}AA<AA`],
+      ["a line end in it", `${head}AA\nAA`],
+      ["a line end after it", `${head}AAAA\n`],
+      ["something before it", ` ${head}AAAA`],
+      ["something before it that is a script", `javascript:1//${head}AAAA`],
+      ["another type of image", "data:image/jpeg;base64,AAAA"],
+      ["a script in an image's place", "data:text/html;base64,AAAA"],
+      ["no base64", "data:image/png,AAAA"],
+      ["a web address", "https://example.com/x.png"],
+      ["a blob", "blob:https://example.com/1"],
+      ["nothing in it", head],
+      ["a number", 5],
+      ["an object", { toString: () => `${head}AAAA` }],
+      ["null", null],
+    ])("leaves out %s", (_, thumb) => {
+      expect(sent(thumb)).toBeUndefined();
+    });
+
+    it("takes the pictures that are, and drops the rest, from a message for the pins", () => {
+      const { adapter, from } = setup();
+      const thumbs = vi.fn();
+      adapter.onThumbs!(thumbs);
+      from({ rw: "comment", op: "thumbs", thumbs: { a: png(100), big: png(200_000), bad: `${head}A"A`, web: "https://x.test/a.png", n: 5, z: null, o: {} } });
+      expect(thumbs).toHaveBeenCalledTimes(1);
+      expect(thumbs).toHaveBeenCalledWith({ a: png(100) });
+    });
+
+    it.each([["a string", "data:image/png;base64,AAAA"], ["a number", 5], ["null", null], ["nothing", undefined]])("takes no list of them that is %s", (_, thumbs) => {
+      const { adapter, from } = setup();
+      const cb = vi.fn();
+      adapter.onThumbs!(cb);
+      from({ rw: "comment", op: "thumbs", thumbs });
+      expect(cb).not.toHaveBeenCalled();
+    });
+
+    it("takes none from another origin, another window or a message without the marker", () => {
+      const { adapter, from } = setup();
+      const cb = vi.fn();
+      adapter.onThumbs!(cb);
+      const thumbs = { a: png(100) };
+      from({ rw: "comment", op: "thumbs", thumbs }, "http://evil.example");
+      from({ rw: "comment", op: "thumbs", thumbs }, ORIGIN, { postMessage: vi.fn() });
+      from({ op: "thumbs", thumbs });
+      from({ rw: "other", op: "thumbs", thumbs });
+      expect(cb).not.toHaveBeenCalled();
+      from({ rw: "comment", op: "thumbs", thumbs });
+      expect(cb).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("the words the picker draws", () => {
+    const words = { smaller: "S", larger: "L", wholeImage: "I", wholeGraphic: "G", wholeVideo: "V", pin: "P {n}" };
+
+    it("are kept for the page until it can take them, then sent before the mode and the pins", async () => {
+      const { win, adapter, from } = setup();
+      adapter.setLabels!(words);
+      adapter.setCommentMode(true);
+      adapter.setPins([{ id: "cmt-aaaaaa", n: 1, target }]);
+      expect(win.postMessage).not.toHaveBeenCalled();
+      from({ rw: "comment", op: "ready" });
+      await adapter.ready;
+      expect(win.postMessage.mock.calls.map((c) => [(c[0] as { op: string }).op, c[1]])).toEqual([["labels", ORIGIN], ["mode", ORIGIN], ["pins", ORIGIN]]);
+      expect(win.postMessage.mock.calls[0]![0]).toEqual({ rw: "comment", op: "labels", labels: words });
+    });
+
+    it("are sent at once when they change after that, and the latest is the one replayed to a page that comes again", async () => {
+      const { win, adapter, from } = setup();
+      from({ rw: "comment", op: "ready" });
+      await adapter.ready;
+      win.postMessage.mockClear();
+      adapter.setLabels!(words);
+      adapter.setLabels!({ ...words, smaller: "S2" });
+      expect(win.postMessage.mock.calls.map((c) => (c[0] as { labels: { smaller: string } }).labels.smaller)).toEqual(["S", "S2"]);
+      win.postMessage.mockClear();
+      from({ rw: "comment", op: "ready" }); // the page was loaded again
+      expect(win.postMessage.mock.calls[0]![0]).toEqual({ rw: "comment", op: "labels", labels: { ...words, smaller: "S2" } });
+    });
+
+    it("are not sent when none were given", async () => {
+      const { win, adapter, from } = setup();
+      from({ rw: "comment", op: "ready" });
+      await adapter.ready;
+      expect(win.postMessage.mock.calls.map((c) => (c[0] as { op: string }).op)).toEqual(["mode", "pins"]);
+    });
+  });
+
   it("ignores messages from another origin, another window, or without the marker", () => {
     const { adapter, from } = setup();
     const pick = vi.fn();

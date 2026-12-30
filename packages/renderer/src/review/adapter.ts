@@ -9,8 +9,20 @@ import type { WebTarget } from "@inplan/core";
 import { createPageEditor, type PageEditor } from "./pageEditor";
 import type { FoundBy, PagePin } from "./pins";
 
+/** The words the picker draws on the page, in the user's language. `pin` has `{n}` where the comment's number goes. */
+export interface PickerLabels {
+  smaller: string;
+  larger: string;
+  wholeImage: string;
+  wholeGraphic: string;
+  wholeVideo: string;
+  pin: string;
+}
+
 export interface PageAdapter {
   setCommentMode(on: boolean): void;
+  /** The words the picker draws on the page (a page that cannot take them keeps its English). Optional. */
+  setLabels?(labels: PickerLabels): void;
   setPins(pins: PagePin[]): void;
   focus(id: string): void;
   /** thumb: what was picked, as a small picture (a data: address), for a part of an image, a graphic or a video. */
@@ -54,6 +66,7 @@ export function createRadioWrightAdapter(frame: HTMLIFrameElement, viewerOrigin:
   // What the page should show once it is listening: the latest of each, replayed on `ready`.
   let mode = false;
   let pins: PagePin[] = [];
+  let labels: PickerLabels | null = null;
 
   const send = (msg: Record<string, unknown>) => frame.contentWindow?.postMessage({ rw: "comment", ...msg }, viewerOrigin);
   const typing = createPageEditor(send);
@@ -64,6 +77,7 @@ export function createRadioWrightAdapter(frame: HTMLIFrameElement, viewerOrigin:
     if (!m || m.rw !== "comment" || typing.receive(m as Record<string, unknown>)) return;
     if (m.op === "ready") {
       isReady = true;
+      if (labels) send({ op: "labels", labels });
       send({ op: "mode", on: mode });
       send({ op: "pins", pins });
       resolveReady();
@@ -90,6 +104,10 @@ export function createRadioWrightAdapter(frame: HTMLIFrameElement, viewerOrigin:
     setCommentMode(on) {
       mode = on;
       if (isReady) send({ op: "mode", on });
+    },
+    setLabels(next) {
+      labels = next;
+      if (isReady) send({ op: "labels", labels });
     },
     setPins(next) {
       pins = next;

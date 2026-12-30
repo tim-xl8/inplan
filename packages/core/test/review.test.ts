@@ -15,11 +15,39 @@ describe("web targets", () => {
     expect(isWebTarget(target)).toBe(true);
     // A circled part of an image, a graphic or a video; it can go past an edge.
     expect(isWebTarget({ ...target, part: { x: -0.1, y: 0.9, w: 0.2, h: 0.2 }, on: { selector: "#q2", text: "Q2" }, at: 1.5 })).toBe(true);
-    for (const more of [{ part: { x: 0, y: 0, w: 0, h: 1 } }, { part: { x: 0, y: 0, w: 1 } }, { part: null }, { part: "x" }, { on: { selector: 1, text: "" } }, { at: "1" }, { whole: "yes" }]) expect(isWebTarget({ ...target, ...more })).toBe(false);
+    for (const ok of [{ whole: true }, { whole: false }, { at: 0 }, { on: { selector: "#q2", text: "" } }, { part: { x: 0, y: 0, w: 1e-9, h: 1 } }]) expect(isWebTarget({ ...target, ...ok }), JSON.stringify(ok)).toBe(true);
     expect(isWebTarget({ ...target, f: "frame1", url: "http://localhost:8000/a.html", title: "A" })).toBe(true);
     for (const bad of [null, "x", {}, { ...target, tag: "" }, { ...target, selector: "" }, { ...target, box: { x: 1, y: 2, w: 3 } }, { ...target, vw: "1280" }, { ...target, box: { ...target.box, h: NaN } }, { ...target, f: 3 }]) {
       expect(isWebTarget(bad)).toBe(false);
     }
+  });
+
+  const square = { x: 0, y: 0, w: 1, h: 1 };
+  it.each([
+    ["on: null", { on: null }],
+    ["on without a selector", { on: { text: "Q2" } }],
+    ["on without a text", { on: { selector: "#q2" } }],
+    ["on with a selector that is not a string", { on: { selector: 1, text: "" } }],
+    ["on with a text that is not a string", { on: { selector: "#q2", text: 2 } }],
+    ["on that is not an object", { on: "#q2" }],
+    ["a part with no height", { part: { ...square, h: 0 } }],
+    ["a part with no width", { part: { ...square, w: 0 } }],
+    ["a part with a negative width", { part: { ...square, w: -1 } }],
+    ["a part with a negative height", { part: { ...square, h: -0.5 } }],
+    ["a part with a member missing", { part: { x: 0, y: 0, w: 1 } }],
+    ["a part with a NaN position", { part: { ...square, x: NaN } }],
+    ["a part with an infinite position", { part: { ...square, y: Infinity } }],
+    ["a part with an infinite width", { part: { ...square, w: Infinity } }],
+    ["a part that is null", { part: null }],
+    ["a part that is a string", { part: "x" }],
+    ["a moment that is NaN", { at: NaN }],
+    ["an infinite moment", { at: Infinity }],
+    ["a negative moment", { at: -1 }],
+    ["a moment that is a string", { at: "1" }],
+    ["whole that is a string", { whole: "yes" }],
+    ["whole that is a number", { whole: 1 }],
+  ])("rejects %s", (_, more) => {
+    expect(isWebTarget({ ...target, ...more })).toBe(false);
   });
 
   it("is a document-level root comment with a target", () => {
@@ -39,6 +67,11 @@ describe("web targets", () => {
   it("rejects a malformed target, and a target on a reply or a span comment", () => {
     const codes = (comments: Comment[], body = "x") => checkIntegrity({ body, comments }).errors.map((e) => e.code);
     expect(codes([{ ...web, target: { tag: "b" } as unknown as WebTarget }])).toContain("bad_target");
+    // A stored document with a malformed part, a moment before the start or a whole that is not yes or no is refused too.
+    for (const more of [{ part: { ...square, w: 0 } }, { at: -3 }, { whole: "yes" }, { on: null }]) {
+      expect(codes([{ ...web, target: { ...target, ...more } as unknown as WebTarget }]), JSON.stringify(more)).toContain("bad_target");
+    }
+    expect(codes([{ ...web, target: { ...target, part: { x: -0.1, y: 0.9, w: 0.2, h: 0.2 }, at: 1.5, whole: false } }])).toEqual([]);
     expect(codes([web, { ...base, id: "cmt-bbbbbb", parentId: "cmt-aaaaaa", text: "r", target }])).toContain("bad_target");
     expect(codes([{ ...base, id: "cmt-cccccc", text: "s", target }], "[x](#cmt-cccccc)")).toContain("bad_target");
     // A reply is refused on its own: anchor "doc" does not make a reply's target acceptable.

@@ -7,6 +7,8 @@ import { useState } from "react";
 import type { Comment, ParsedDocument, WebTarget } from "@inplan/core";
 import { isWebComment } from "@inplan/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { I18nState } from "../src/api";
+import { EN } from "../src/i18n";
 import type { PageAdapter } from "../src/review/adapter";
 import type { FoundBy } from "../src/review/pins";
 import { ReviewView } from "../src/review/ReviewView";
@@ -25,6 +27,7 @@ function fakeAdapter() {
   const states = new Set<(s: Record<string, FoundBy>) => void>();
   const a = {
     setCommentMode: vi.fn(),
+    setLabels: vi.fn(),
     setPins: vi.fn(),
     focus: vi.fn(),
     onThumbs: (cb: (t: Record<string, string>) => void) => (thumbs.add(cb), () => void thumbs.delete(cb)),
@@ -51,22 +54,101 @@ function setup(comments: Comment[] = [], props: Partial<React.ComponentProps<typ
 }
 
 describe("ReviewView", () => {
-  it("says which part of an image, a graphic or a video a comment is on, with its picture or a ring in its place", async () => {
+  describe("what a comment on an image, a graphic or a video says it is on", () => {
+    const part = { x: 0.2, y: 0.5, w: 0.2, h: 0.2 }; // its middle: 30% across, 60% down
+    const png = "data:image/png;base64,AAAA";
     const on = (extra: Partial<WebTarget>): WebTarget => ({ ...target, text: "", selector: "#m", ...extra });
-    const part = { x: 0.2, y: 0.5, w: 0.2, h: 0.2 }, png = "data:image/png;base64,AAAA";
-    const s = setup([
-      web("cmt-a", "a", { target: on({ tag: "svg", part }) }), web("cmt-b", "b", { target: on({ tag: "video", part, at: 3725.4 }) }),
-      web("cmt-c", "c", { target: on({ tag: "img", whole: true }) }), web("cmt-d", "d", { target: on({ tag: "img" }) }),
-      web("cmt-e", "e", { target: JSON.parse('{"tag":"__proto__","selector":"#x","text":"Odd","box":{"x":0,"y":0,"w":9,"h":9},"vw":9,"vh":9,"whole":true}') }),
-    ]);
-    await act(() => s.a.ready);
-    const lines = () => Array.from(s.container.querySelectorAll(".ap-review-target"), (e) => `${e.querySelector(".ap-review-thumb")?.localName ?? "-"} ${e.textContent}`);
-    expect(lines()).toEqual(["span “at 30% across, 60% down” of the graphic", "span “at 30% across, 60% down” of the video at 1:02:05", "- the whole image", "- <img> #m", "- <__proto__> “Odd”"]);
-    s.pictures({ "cmt-a": png });
-    s.pictures({ "cmt-c": png });
-    expect(lines().map((l) => l.split(" ")[0])).toEqual(["img", "span", "img", "-", "-"]);
-    s.pick(on({ tag: "canvas", part }), png);
-    expect(lines()[0]).toBe("img New comment on “at 30% across, 60% down” of the graphic");
+    /** The line that names what the comment is on, with the picture (or ring) before it, for each target. */
+    async function lines(targets: WebTarget[], props: Partial<React.ComponentProps<typeof ReviewView>> = {}) {
+      const s = setup(targets.map((t, i) => web(`cmt-${i}`, `c${i}`, { target: t })), props);
+      await act(() => s.a.ready);
+      return { s, read: () => Array.from(s.container.querySelectorAll(".ap-review-target"), (e) => `${e.querySelector(".ap-review-thumb")?.localName ?? "-"} ${e.textContent}`) };
+    }
+
+    it.each([
+      ["a part of a graphic", on({ tag: "svg", part }), "span the graphic, 30% across and 60% down"],
+      ["a part of a canvas", on({ tag: "canvas", part }), "span the graphic, 30% across and 60% down"],
+      ["a part of an image", on({ tag: "img", part }), "span the image, 30% across and 60% down"],
+      ["the whole of an image", on({ tag: "img", whole: true }), "- the whole image"],
+      ["the whole of a video", on({ tag: "video", whole: true }), "- the whole video"],
+      ["an image with no part or whole (an older comment)", on({ tag: "img" }), "- <img> #m"],
+      ["a whole on something that is not media", on({ tag: "button", text: "Pay", whole: true }), "- <button> “Pay”"],
+      ["a part on something that is not media", on({ tag: "p", text: "Hi", part }), "- <p> “Hi”"],
+      ["a tag that is an object's own name", JSON.parse('{"tag":"__proto__","selector":"#x","text":"Odd","box":{"x":0,"y":0,"w":9,"h":9},"vw":9,"vh":9,"whole":true}') as WebTarget, "- <__proto__> “Odd”"],
+    ])("%s", async (_, t, line) => {
+      expect((await lines([t])).read()).toEqual([line]);
+    });
+
+    it.each([
+      [0, "0:00"], [5, "0:05"], [59.9, "0:59"], [60, "1:00"], [754, "12:34"], [3599.9, "59:59"], [3600, "1:00:00"], [3725.4, "1:02:05"], [36000, "10:00:00"],
+    ])("a video at %s seconds is at %s", async (at, clock) => {
+      expect((await lines([on({ tag: "video", part, at })])).read()).toEqual([`span the video, 30% across and 60% down at ${clock}`]);
+    });
+
+    it.each([
+      ["before the left and bottom edges", { x: -0.5, y: 1.2, w: 0.2, h: 0.2 }, "0% across and 100% down"],
+      ["past the right edge", { x: 0.95, y: 0.5, w: 0.3, h: 0.1 }, "100% across and 55% down"],
+      ["with its middle on an edge", { x: -0.1, y: 0.9, w: 0.2, h: 0.2 }, "0% across and 100% down"],
+      ["the whole of it", { x: 0, y: 0, w: 1, h: 1 }, "50% across and 50% down"],
+    ])("a circle %s says where its middle is, within the picture", async (_, p, words) => {
+      expect((await lines([on({ tag: "svg", part: p })])).read()).toEqual([`span the graphic, ${words}`]);
+    });
+
+    it("has the picture of a part or of the whole once the page sends it, and a ring until then", async () => {
+      const { s, read } = await lines([on({ tag: "svg", part }), on({ tag: "img", whole: true }), on({ tag: "img" })]);
+      expect(read().map((l) => l.split(" ")[0])).toEqual(["span", "-", "-"]); // the whole has no ring: only a picture
+      s.pictures({ "cmt-0": png, "cmt-1": png, "cmt-2": png });
+      expect(read().map((l) => l.split(" ")[0])).toEqual(["img", "img", "-"]);
+      s.pick(on({ tag: "canvas", part }), png);
+      expect(read()[0]).toBe("img New comment on the graphic, 30% across and 60% down");
+    });
+
+    it("still names them with an adapter that sends no pictures", async () => {
+      const fa = fakeAdapter();
+      const { onThumbs: _none, ...without } = fa.a;
+      const { read } = await lines([on({ tag: "svg", part }), on({ tag: "img", whole: true })], { createAdapter: () => without });
+      expect(read()).toEqual(["span the graphic, 30% across and 60% down", "- the whole image"]);
+    });
+  });
+
+  describe("the words the picker draws on the page", () => {
+    const labelsOf = (a: ReturnType<typeof fakeAdapter>["a"]) => a.setLabels.mock.calls.map((c) => c[0]);
+    afterEach(() => { delete (window as unknown as { api?: unknown }).api; });
+
+    it("are the catalog's, sent once the page can take them", async () => {
+      const s = setup();
+      await act(() => s.a.ready);
+      expect(labelsOf(s.a)).toEqual([{ smaller: "Smaller circle ([)", larger: "Larger circle (])", wholeImage: "Whole image", wholeGraphic: "Whole graphic", wholeVideo: "Whole video", pin: "Comment {n}" }]);
+    });
+
+    it("follow a change of language, with the number's place kept", async () => {
+      let state: I18nState;
+      const subs = new Set<(s: I18nState) => void>();
+      state = { locale: "en", catalogs: { en: EN, xx: { "review.picker.smaller": "XX-SMALL", "review.picker.pin": "XX-PIN {n}", "review.picker.wholeVideo": "XX-VIDEO" } }, available: [], setLocale: () => {} };
+      (window as unknown as { api: unknown }).api = { i18n: { get: () => state, subscribe: (cb: (s: I18nState) => void) => (subs.add(cb), () => void subs.delete(cb)) } };
+      const s = setup();
+      await act(() => s.a.ready);
+      act(() => { state = { ...state, locale: "xx" }; subs.forEach((cb) => cb(state)); });
+      const last = labelsOf(s.a).at(-1)!;
+      expect(last).toMatchObject({ smaller: "XX-SMALL", pin: "XX-PIN {n}", wholeVideo: "XX-VIDEO", larger: "Larger circle (])" }); // what xx lacks is English
+      expect(labelsOf(s.a)).toHaveLength(2);
+    });
+
+    it("are not sent again by a render that changes nothing", async () => {
+      const s = setup();
+      await act(() => s.a.ready);
+      s.pick();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(labelsOf(s.a)).toHaveLength(1);
+    });
+
+    it("are left out for an adapter that cannot take them", async () => {
+      const fa = fakeAdapter();
+      const { setLabels: _none, ...without } = fa.a;
+      render(<ReviewView doc={doc()} author="Me <m@x.y>" pageUrl="http://localhost:6181/?t=x" onChange={vi.fn()} createAdapter={() => without} />);
+      await act(() => fa.a.ready);
+      expect(fa.a.setLabels).not.toHaveBeenCalled();
+    });
   });
 
   it("keeps the button name stable, cancels picking on Escape, and opens the composer on a pick", async () => {

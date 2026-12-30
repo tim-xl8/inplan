@@ -8,13 +8,14 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { build } from "esbuild";
 import { startReviewProxy, type ReviewProxy } from "../src/index";
 import { startSite } from "./helpers";
 
 type Page = import("playwright").Page;
 type Browser = import("playwright").Browser;
+type BrowserContext = import("playwright").BrowserContext;
 
 let chromium: { launch(o?: object): Promise<Browser> } | null = null;
 try {
@@ -93,6 +94,13 @@ beforeAll(async () => {
   browser = await chromium.launch();
 }, 60_000);
 
+// Each page is in a context of its own (no cookie or storage is shared between pages); one that a test leaves open, also
+// by failing, is closed when the test ends.
+const contexts: BrowserContext[] = [];
+afterEach(async () => {
+  await Promise.all(contexts.splice(0).map((c) => c.close().catch(() => {})));
+});
+
 afterAll(async () => {
   await browser?.close().catch(() => {});
   await Promise.all(proxies.map((p) => p.close()));
@@ -108,7 +116,9 @@ async function open(hostName: "127.0.0.1" | "localhost", path = "/page", sameSit
   proxies.push(proxy);
   const name = `h${hostPages.size}`;
   hostPages.set(name, hostHtml(proxy.url, proxy.origin));
-  const page = await (await browser.newContext({ viewport: { width: 1000, height: 700 } })).newPage(); // a context that a test can open another page in
+  const context = await browser.newContext({ viewport: { width: 1000, height: 700 } }); // a context that a test can open another page in
+  contexts.push(context);
+  const page = await context.newPage();
   await page.goto(`${hostOrigin}/${name}`);
   return { page, proxy, hostOrigin, name };
 }
@@ -183,6 +193,22 @@ describe.skipIf(!chromium)("picker through the proxy, in chromium", () => {
         expect(await page.evaluate(() => (window as any).log.picks.length)).toBe(picks);
         await page.close();
       }, 60_000);
+
+      it("has the host's words on its pins, sent before the page was ready or after", async () => {
+        const { page } = await open(hostName, "/page", sameSite);
+        const words = (pin: string) => ({ smaller: "S", larger: "L", wholeImage: "I", wholeGraphic: "G", wholeVideo: "V", pin });
+        // Given before the page says it is ready: replayed to it.
+        await page.evaluate((w) => (window as any).adapter.setLabels(w), words("Kommentar {n}"));
+        await ready(page);
+        const f = frameOf(page);
+        const buy = { tag: "button", selector: "#buy", text: "Pay now", box: { x: 0, y: 0, w: 1, h: 1 }, vw: 900, vh: 600 };
+        await page.evaluate((t) => (window as any).adapter.setPins([{ id: "cmt-aaaaaa", n: 7, target: t }]), buy);
+        await expect.poll(() => f.locator("inplan-pins .pin").count()).toBe(1);
+        expect(await f.locator("inplan-pins .pin").first().getAttribute("aria-label")).toBe("Kommentar 7");
+        // Given later: the pin already drawn has them at once.
+        await page.evaluate((w) => (window as any).adapter.setLabels(w), words("Commentaire {n}"));
+        await expect.poll(() => f.locator("inplan-pins .pin").first().getAttribute("aria-label")).toBe("Commentaire 7");
+      }, 30_000);
 
       it("draws pins and reports selector / text / none states; a pin click and focus work", async () => {
         const { page } = await open(hostName, "/page", sameSite);

@@ -9,7 +9,8 @@
 //     drives this from outside them. It is given `window.radiowrightComments` (see the end) and does the talking itself.
 //
 // Either way the messages are `{ rw: 'comment', op }`, and the renderer's adapters work with both:
-//   host -> page   mode { on } | pins { pins: [{ id, n, target, active? }] } | focus { id }
+//   host -> page   mode { on } | pins { pins: [{ id, n, target, active? }] } | focus { id } | labels { labels }, the words it draws
+//                  in the user's language (picker.labels)
 //   page -> host   ready | pick { target, thumb? } | states { states: { [id]: 'selector' | 'text' | 'none' } } | pin { id }
 //                  | thumbs { thumbs: { [id]: data: address } }, small pictures of what the pins are on | cancel
 // On an image, a graphic (svg, canvas) or a video a click picks the part circled at the pointer (target.part), and the
@@ -534,7 +535,9 @@
 
   /** What the page's own parts are called where they can be commented on in part. */
   const MEDIA = Object.assign(Object.create(null), { img: 'image', svg: 'graphic', canvas: 'graphic', video: 'video' });
+  const WHOLE_LABEL = { image: 'wholeImage', graphic: 'wholeGraphic', video: 'wholeVideo' }; // by what MEDIA says it is
   const MEDIA_MIN = 64; // smaller ones are icons: picked like any element
+  const DEFAULT_LABELS = { smaller: 'Smaller circle ([)', larger: 'Larger circle (])', wholeImage: 'Whole image', wholeGraphic: 'Whole graphic', wholeVideo: 'Whole video', pin: 'Comment {n}' };
   const SIZES = [16, 24, 36, 52, 76, 110, 160, 230], SIZE_KEY = 'inplan-circle'; // the circle's width on screen
 
   function mediaOf(el) {
@@ -677,17 +680,20 @@
     outline.hidden = clip.hidden = whole.hidden = true;
     env.into.appendChild(host);
 
+    // The words on what it draws. The host sends its own in the user's language (`labels`); these are the fallback.
+    const LABELS = Object.assign(Object.create(null), DEFAULT_LABELS);
+    const named = (b, label) => { b.setAttribute('aria-label', label); b.title = label; };
     const chip = (label, act, dot) => {
       const b = make('button');
       b.type = 'button';
-      if (dot) { const i = make('i'); i.style.width = i.style.height = `${dot}px`; b.appendChild(i); b.setAttribute('aria-label', label); b.title = label; }
+      if (dot) { const i = make('i'); i.style.width = i.style.height = `${dot}px`; b.appendChild(i); named(b, label); }
       // Not the page's: its handlers do not see these clicks.
       b.addEventListener('click', e => { e.stopPropagation(); if (b.getAttribute('aria-disabled') !== 'true') act(); });
       whole.appendChild(b);
       return b;
     };
     const wholeButton = chip('', () => { if (!media) return; const t = build(media); t.whole = true; pick(t, media); });
-    const smaller = chip('Smaller circle ([)', () => resize(-1, true), 6), larger = chip('Larger circle (])', () => resize(1, true), 14);
+    const smaller = chip(LABELS.smaller, () => resize(-1, true), 6), larger = chip(LABELS.larger, () => resize(1, true), 14);
 
     let on = false;
     /** What is under the pointer (what the pick is about, before `up`), how many levels up from it, and the element there. */
@@ -766,7 +772,7 @@
       }
       clip.hidden = !pointer;
       whole.hidden = false;
-      const label = `Whole ${MEDIA[media.localName]}`;
+      const label = LABELS[WHOLE_LABEL[MEDIA[media.localName]]];
       if (wholeButton.textContent !== label) wholeButton.textContent = label;
       const v = env.view(), r = placeOf(media, top), y = v.y + r.y * v.k, bottom = y + r.h * v.k, first = v.top ?? 0;
       whole.style.left = `${Math.max(v.x + r.x * v.k, v.left ?? 0)}px`;
@@ -948,7 +954,7 @@
         seen.add(p.id);
         badge.className = p.active ? 'pin active' : 'pin';
         badge.textContent = String(p.n);
-        badge.setAttribute('aria-label', `Comment ${p.n}`);
+        badge.setAttribute('aria-label', LABELS.pin.replace('{n}', p.n));
         badge.style.left = `${Math.max(left, Math.min(x, right - groupWidth)) + slot % columns * gap}px`;
         badge.style.top = `${Math.max(first, Math.min(y, bottom - groupHeight)) + Math.min(Math.floor(slot / columns), rows - 1) * gap}px`;
         if (badge.parentNode !== pinLayer) pinLayer.append(badge);
@@ -1041,6 +1047,18 @@
       attach,
       key,
       altUp: () => setAlt(false),
+      /** The words it draws, in the user's language: { smaller, larger, wholeImage, wholeGraphic, wholeVideo, pin ('... {n}') }.
+       *  What is missing or is not a short text of its own stays as it was. */
+      labels(next) {
+        if (!next || typeof next !== 'object') return;
+        for (const key of Object.keys(DEFAULT_LABELS)) {
+          const text = next[key];
+          if (typeof text === 'string' && text.trim() && text.length <= 80 && (key !== 'pin' || text.includes('{n}'))) LABELS[key] = text;
+        }
+        named(smaller, LABELS.smaller);
+        named(larger, LABELS.larger);
+        schedule(); // the pins have their names at the next draw, the label on a picture at its next look
+      },
       /** The comments to show, the whole list. */
       pins(list) {
         pins = list.filter(isPin);
@@ -1106,6 +1124,7 @@
     const m = e.data;
     if (!m || m.rw !== 'comment') return;
     if (m.op === 'mode') picker.set(!!m.on);
+    else if (m.op === 'labels') picker.labels(m.labels);
     else if (m.op === 'pins' && Array.isArray(m.pins)) picker.pins(m.pins);
     else if (m.op === 'focus' && typeof m.id === 'string') picker.focus(m.id);
   });
