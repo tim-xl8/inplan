@@ -26,12 +26,17 @@ export function isWebTarget(v: unknown): v is WebTarget {
   if (typeof v !== "object" || v === null) return false;
   const t = v as Record<string, unknown>;
   const b = t.box as Record<string, unknown> | undefined;
+  const p = t.part as Record<string, unknown> | undefined;
   return (
     typeof t.tag === "string" && t.tag.length > 0 &&
     typeof t.selector === "string" && t.selector.length > 0 &&
     typeof t.text === "string" &&
     typeof b === "object" && b !== null && num(b.x) && num(b.y) && num(b.w) && num(b.h) &&
     num(t.vw) && num(t.vh) &&
+    (t.part === undefined || (typeof p === "object" && p !== null && num(p.x) && num(p.y) && num(p.w) && num(p.h) && p.w > 0 && p.h > 0)) &&
+    (t.on === undefined || (typeof t.on === "object" && t.on !== null && typeof (t.on as Record<string, unknown>).selector === "string" && typeof (t.on as Record<string, unknown>).text === "string")) &&
+    (t.at === undefined || (num(t.at) && t.at >= 0)) &&
+    (t.whole === undefined || typeof t.whole === "boolean") &&
     (t.f === undefined || typeof t.f === "string") &&
     (t.url === undefined || typeof t.url === "string") &&
     (t.title === undefined || typeof t.title === "string")

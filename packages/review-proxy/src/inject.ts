@@ -7,8 +7,9 @@ import pickerSource from "./picker.js?raw";
 
 export const PICKER_PATH = "/__inplan_picker.js";
 
-/** The picker with its config filled in. `targetOrigin` is the real site (shown in a comment's url). */
-export function pickerScript(cfg: { hostOrigin: string; targetOrigin: string }): string {
+/** The picker with its config filled in: for a page (`targetOrigin` is the real site, shown in a comment's url), or for
+ *  RadioWright's viewer, which drives it from around the page. */
+export function pickerScript(cfg: { hostOrigin: string; targetOrigin: string } | { viewer: true }): string {
   return pickerSource.replace("__INPLAN_PICKER_CFG__", JSON.stringify(cfg).replace(/</g, "\\u003c"));
 }
 

@@ -36,6 +36,15 @@ export interface WebTarget {
   title?: string;
   /** A change to the element's text the comment asks for: its content (HTML) as it was, and as it should be. */
   edit?: { before: string; after: string };
+  /** The part of an image, a graphic or a video the comment is on: the square around the circle drawn there, in
+   *  fractions of the element's box. It can go past an edge. Absent: the whole element. */
+  part?: { x: number; y: number; w: number; h: number };
+  /** The whole of an image, a graphic or a video was asked for, by its label. */
+  whole?: boolean;
+  /** The element of a graphic (a bar, a label) that is circled. */
+  on?: { selector: string; text: string };
+  /** Where a video was, in seconds. */
+  at?: number;
 }
 
 /** A single comment / reply / answer, stored in the document's data block. */
